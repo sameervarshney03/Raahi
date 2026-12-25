@@ -550,6 +550,8 @@ export interface PendingProposal {
   proposal_id: string;
   status: string;
   created_at_ist: string;
+  created_at_s?: number;
+  created_disruption_count?: number;
   trigger_event: string;
   affected_target: string;
   scenario_a: ScenarioCostSummary;
@@ -590,6 +592,9 @@ export interface SimTimelineEvent {
 }
 
 export interface SimulationStateResponse {
+  snapshot_revision?: string;
+  disruption_count?: number;
+  order_statuses?: Record<string, string>;
   sim_id: string;
   batch_id: string;
   status: "idle" | "running" | "paused" | "completed";
@@ -609,6 +614,8 @@ export interface SimulationStateResponse {
     failed_deliveries: number;
     cancelled_orders: number;
     unassigned_orders: number;
+    stranded_orders: number;
+    stranded_retry_exposure_rs: number;
     delayed_deliveries: number;
     active_riders: number;
     total_riders: number;
@@ -618,6 +625,8 @@ export interface SimulationStateResponse {
     incurred_retry_rs: number;
     contact_cost_rs: number;
   };
+  stranded_order_ids: string[];
+  hub_waiting_order_ids?: string[];
   riders: LiveRiderTelemetry[];
   stop_markers: LiveStopMarker[];
   active_disruptions: {
@@ -627,6 +636,7 @@ export interface SimulationStateResponse {
   };
   pending_proposal: PendingProposal | null;
   can_restore_previous: boolean;
+  restore_block_reason?: string | null;
   timeline: SimTimelineEvent[];
   customer_requests: Array<{
     request_id: string;
@@ -642,6 +652,7 @@ export interface SimulationStateResponse {
 }
 
 export interface CustomerPortalView {
+  snapshot_revision?: string;
   token: string;
   order_id: string;
   customer_alias: string;

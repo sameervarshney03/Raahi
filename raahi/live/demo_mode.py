@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from raahi.live.disruptions import accept_pending_proposal, trigger_disruption
-from raahi.live.models import SimulationState, append_timeline_event
+from raahi.live.models import SimulationState, append_timeline_event, require_clock_advance_allowed
 from raahi.live.movement import settle_and_evaluate_simulation
 from raahi.models import seconds_to_ist
 from raahi.risk import RiskModelBundle
@@ -46,6 +46,8 @@ def execute_demo_step(
 ) -> dict[str, Any]:
     """Execute one manual step (1..12) of the reproducible Hackathon Demo Mode."""
     note = ""
+    if step_num in (6, 12):
+        require_clock_advance_allowed(sim_state)
     if step_num == 1:
         svc.load_demo_batch(fixture="demo60", seed=42, batch_id="DEMO_SEED42")
         sim_state = svc.reset_simulation(batch_id="DEMO_SEED42")

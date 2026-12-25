@@ -1,6 +1,6 @@
 "use client";
 
-import React, { use, useState } from "react";
+import React, { use, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
@@ -12,6 +12,8 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { newestSimulationSnapshot } from "@/lib/simSnapshot";
+import type { CustomerPortalView } from "@/types/raahi";
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from "@/components/ui/primitives";
 
 export default function CustomerTrackPage({
@@ -22,30 +24,41 @@ export default function CustomerTrackPage({
   const { token } = use(params);
   const qc = useQueryClient();
 
-  const { data: view, isLoading, isError, error } = useQuery({
+  const { data: view, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["customerTrack", token],
-    queryFn: () => api.customerTrack(token),
+    queryFn: ({ signal }) => api.customerTrack(token, signal),
+    refetchInterval: 3_000,
     retry: 1,
+    structuralSharing: (oldData, newData) => newestSimulationSnapshot(
+      oldData as CustomerPortalView | undefined, newData as CustomerPortalView
+    ),
   });
 
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [landmarkInput, setLandmarkInput] = useState("");
-  const [selectedSlotIdx, setSelectedSlotIdx] = useState(0);
+  const [selectedSlotKey, setSelectedSlotKey] = useState("");
+  const actionInFlight = useRef(false);
+  const slotKey = (slot: { start_ist: string; end_ist: string }) => slot.start_ist + "|" + slot.end_ist;
 
   const submitAction = async (payload: Parameters<typeof api.customerAction>[1]) => {
+    if (actionInFlight.current) return;
+    actionInFlight.current = true;
     setBusy(true);
     setFeedback(null);
     try {
       const res = await api.customerAction(token, payload);
-      qc.setQueryData(["customerTrack", token], res.customer_view);
+      qc.setQueryData<CustomerPortalView>(["customerTrack", token],
+        (previous) => newestSimulationSnapshot(previous, res.customer_view));
       setFeedback({ kind: "ok", text: res.message });
     } catch (err) {
       setFeedback({
         kind: "err",
         text: err instanceof ApiError ? err.message : "Could not update delivery preferences.",
       });
+      void refetch();
     } finally {
+      actionInFlight.current = false;
       setBusy(false);
     }
   };
@@ -58,7 +71,7 @@ export default function CustomerTrackPage({
     );
   }
 
-  if (isError || !view) {
+  if (!view || (isError && error instanceof ApiError && [403, 404, 410].includes(error.status))) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
         <Card className="max-w-md w-full border-red-200">
@@ -75,7 +88,7 @@ export default function CustomerTrackPage({
     );
   }
 
-  const chosenSlot = view.feasible_slots[selectedSlotIdx] ?? view.feasible_slots[0];
+  const chosenSlot = view.feasible_slots.find((slot) => slotKey(slot) === selectedSlotKey);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -98,6 +111,9 @@ export default function CustomerTrackPage({
       </header>
 
       <main className="max-w-2xl mx-auto p-4 sm:p-6 space-y-4">
+        {isError && <div role="alert" className="text-xs text-amber-800 bg-amber-50 rounded p-2">
+          Live tracking updates interrupted; showing the last confirmed status.
+        </div>}
         {feedback && (
           <div
             className={`rounded-md border px-4 py-3 text-xs flex items-center gap-2 ${
@@ -173,7 +189,7 @@ export default function CustomerTrackPage({
                 <Button
                   size="sm"
                   variant="primary"
-                  disabled={busy}
+                  disabled={busy || isError}
                   onClick={() => submitAction({ action: "confirm_availability" })}
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
@@ -188,12 +204,13 @@ export default function CustomerTrackPage({
                   <div className="flex flex-col sm:flex-row gap-2">
                     <select
                       aria-label="Select feasible delivery slot"
-                      value={selectedSlotIdx}
-                      onChange={(e) => setSelectedSlotIdx(Number(e.target.value))}
+                      value={chosenSlot ? selectedSlotKey : ""}
+                      onChange={(e) => setSelectedSlotKey(e.target.value)}
                       className="flex-1 h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs"
                     >
-                      {view.feasible_slots.map((sl, idx) => (
-                        <option key={sl.slot} value={idx}>
+                      <option value="" disabled>Select an available delivery window</option>
+                      {view.feasible_slots.map((sl) => (
+                        <option key={slotKey(sl)} value={slotKey(sl)}>
                           {sl.label} ({sl.start_ist}–{sl.end_ist} IST)
                         </option>
                       ))}
@@ -201,7 +218,7 @@ export default function CustomerTrackPage({
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={busy || !chosenSlot}
+                      disabled={busy || isError || !chosenSlot}
                       onClick={() =>
                         chosenSlot &&
                         submitAction({
@@ -238,7 +255,7 @@ export default function CustomerTrackPage({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={busy || !landmarkInput.trim()}
+                    disabled={busy || isError || !landmarkInput.trim()}
                     onClick={() => submitAction({ action: "add_landmark", landmark: landmarkInput })}
                   >
                     Save Landmark
@@ -259,7 +276,7 @@ export default function CustomerTrackPage({
                 <Button
                   size="sm"
                   variant={view.security_desk_authorized ? "secondary" : "outline"}
-                  disabled={busy}
+                  disabled={busy || isError}
                   onClick={() =>
                     submitAction({
                       action: "authorize_security_desk",

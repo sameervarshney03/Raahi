@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -74,11 +75,13 @@ from raahi.live.disruptions import (
 from raahi.live.models import (
     ALLOWED_SIM_SPEEDS,
     SimulationState,
+    SimulationSnapshotSequencer,
     advance_clock_wall,
     append_timeline_event,
     deserialize_sim_state,
     find_next_event_time,
     init_simulation_state,
+    require_clock_advance_allowed,
     serialize_sim_state,
 )
 from raahi.live.replanning import recalculate_proposal_service_recovery
@@ -147,6 +150,7 @@ class RaahiService:
         self._active_job_keys: dict[str, str] = {}
         self._risk_cache: dict[tuple[float | None, float], tuple[RiskModelBundle, dict[str, float]]] = {}
         self._active_sim: SimulationState | None = None
+        self._snapshot_sequencer = SimulationSnapshotSequencer()
         if reset_public_demo and is_public_demo():
             self.storage.reset_demo_state()
         self.ensure_initialized()
@@ -981,14 +985,22 @@ class RaahiService:
     def reset_simulation(self, batch_id: str | None = None) -> SimulationState:
         return self.get_or_init_simulation(reset=True, batch_id=batch_id)
 
+    def _versioned_simulation_result(self, result: dict[str, Any], state: SimulationState) -> dict[str, Any]:
+        """Return one immutable, post-action state after geometry and settlement."""
+        response = copy.deepcopy({k: v for k, v in result.items() if k != "simulation"})
+        response["simulation"] = self._snapshot_sequencer.capture(settle_and_evaluate_simulation(state))
+        self._persist_sim(state)
+        return response
+
     def get_simulation_snapshot(self) -> dict[str, Any]:
         with self._lock:
             state = self.get_or_init_simulation()
+            previous_event_seq = state.event_seq
             moved = advance_clock_wall(state)
             view = settle_and_evaluate_simulation(state)
-            if moved > 0:
+            if moved > 0 or previous_event_seq != state.event_seq:
                 self._persist_sim(state)
-            return view
+            return self._snapshot_sequencer.capture(view)
 
     def control_simulation(
         self,
@@ -999,10 +1011,15 @@ class RaahiService:
         with self._lock:
             if action == "reset":
                 state = self.reset_simulation()
-                return settle_and_evaluate_simulation(state)
+                view = settle_and_evaluate_simulation(state)
+                self._persist_sim(state)
+                return self._snapshot_sequencer.capture(view)
 
             state = self.get_or_init_simulation()
             import time as _time
+
+            if action in ("start", "resume", "tick", "next_event"):
+                require_clock_advance_allowed(state)
 
             if action == "start":
                 if state.status in ("idle", "paused"):
@@ -1064,7 +1081,7 @@ class RaahiService:
 
             view = settle_and_evaluate_simulation(state)
             self._persist_sim(state)
-            return view
+            return self._snapshot_sequencer.capture(view)
 
     def trigger_sim_disruption(
         self,
@@ -1079,31 +1096,27 @@ class RaahiService:
             res = trigger_disruption(state, rb, event_type, params, idempotency_key=idempotency_key)
             # Also ensure any newly inserted urgent order gets a customer tracking token
             ensure_customer_tokens_for_batch(self.storage, state.batch_id, state.orders)
-            self._persist_sim(state)
-            return res
+            return self._versioned_simulation_result(res, state)
 
     def accept_sim_proposal(self, proposal_id: str | None = None) -> dict[str, Any]:
         with self._lock:
             state = self.get_or_init_simulation()
             res = accept_pending_proposal(state, proposal_id)
             state.route_geometries = self._collect_route_geoms_for_sim(state.active_plan, state.settings)
-            self._persist_sim(state)
-            return res
+            return self._versioned_simulation_result(res, state)
 
     def reject_sim_proposal(self, proposal_id: str | None = None) -> dict[str, Any]:
         with self._lock:
             state = self.get_or_init_simulation()
             res = reject_pending_proposal(state, proposal_id)
-            self._persist_sim(state)
-            return res
+            return self._versioned_simulation_result(res, state)
 
     def restore_sim_previous_plan(self) -> dict[str, Any]:
         with self._lock:
             state = self.get_or_init_simulation()
             res = restore_previous_plan(state)
             state.route_geometries = self._collect_route_geoms_for_sim(state.active_plan, state.settings)
-            self._persist_sim(state)
-            return res
+            return self._versioned_simulation_result(res, state)
 
     def list_customer_demo_tokens(self) -> list[dict[str, str]]:
         with self._lock:
@@ -1122,8 +1135,14 @@ class RaahiService:
     def get_customer_track_view(self, token: str) -> dict[str, Any] | None:
         with self._lock:
             state = self.get_or_init_simulation()
+            previous_event_seq = state.event_seq
+            moved = advance_clock_wall(state)
+            settle_and_evaluate_simulation(state)
+            if moved > 0 or previous_event_seq != state.event_seq:
+                self._persist_sim(state)
             rb, _ = self.get_risk_bundle(state.settings.failure_prevalence_target, state.settings.review_threshold)
-            return build_customer_portal_view(token, self.storage, state, rb)
+            view = build_customer_portal_view(token, self.storage, state, rb)
+            return self._snapshot_sequencer.capture(view) if view is not None else None
 
     def submit_customer_portal_action(
         self,
@@ -1133,11 +1152,16 @@ class RaahiService:
     ) -> tuple[bool, dict[str, Any]]:
         with self._lock:
             state = self.get_or_init_simulation()
-            advance_clock_wall(state)
+            previous_event_seq = state.event_seq
+            moved = advance_clock_wall(state)
+            settle_and_evaluate_simulation(state)
             rb, _ = self.get_risk_bundle(state.settings.failure_prevalence_target, state.settings.review_threshold)
             ok, res = handle_customer_action(token, action, payload, self.storage, state, rb)
-            if ok:
+            if ok or moved > 0 or previous_event_seq != state.event_seq:
                 self._persist_sim(state)
+            if ok and res.get("customer_view") is not None:
+                res = copy.deepcopy(res)
+                res["customer_view"] = self._snapshot_sequencer.capture(res["customer_view"])
             return ok, res
 
     def get_demo_mode(self) -> dict[str, Any]:
@@ -1152,18 +1176,15 @@ class RaahiService:
             res = execute_demo_step(self, state, rb, step_num)
             # Notice step 1 may reset _active_sim to a new SimulationState
             cur = self.get_or_init_simulation()
-            self._persist_sim(cur)
-            return res
+            return self._versioned_simulation_result(res, cur)
 
     def reset_demo_mode(self) -> dict[str, Any]:
         with self._lock:
             self.reset_demo_state()
             state = self.get_or_init_simulation(reset=True)
-            view = settle_and_evaluate_simulation(state)
-            return {
-                "demo_mode": get_demo_mode_status(state),
-                "simulation": view,
-            }
+            return self._versioned_simulation_result(
+                {"demo_mode": get_demo_mode_status(state)}, state
+            )
 
     def recalculate_proposal_recovery(
         self, proposal_id: str, unresolved_cost_rs: float
@@ -1174,11 +1195,7 @@ class RaahiService:
             if prop is None or prop.get("proposal_id") != proposal_id:
                 raise ValueError(f"Active pending proposal '{proposal_id}' not found.")
             state.pending_proposal = recalculate_proposal_service_recovery(prop, unresolved_cost_rs)
-            self._persist_sim(state)
-            return {
-                "proposal": state.pending_proposal,
-                "simulation": settle_and_evaluate_simulation(state),
-            }
+            return self._versioned_simulation_result({"proposal": state.pending_proposal}, state)
 
     def compute_roi_projection(self, req_data: BusinessRoiRequestData) -> dict[str, Any]:
         with self._lock:

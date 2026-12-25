@@ -11,6 +11,7 @@ from typing import Any
 import pandas as pd
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from backend.config import is_csv_upload_allowed, is_public_demo
 from backend.schemas.api import (
@@ -905,14 +906,14 @@ async def stream_simulation_state(
         while True:
             if await request.is_disconnected():
                 break
-            snap = svc.get_simulation_snapshot()
+            snap = await run_in_threadpool(svc.get_simulation_snapshot)
             yield f"data: {json.dumps(snap)}\n\n"
             await asyncio.sleep(interval_ms / 1000.0)
 
     return StreamingResponse(
         _gen(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

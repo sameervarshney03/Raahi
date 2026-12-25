@@ -7,6 +7,7 @@ import copy
 from pathlib import Path
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
@@ -167,9 +168,13 @@ def test_completed_order_immutability_capacity_handover_and_reconciliation(tmp_p
     if prop["handover_orders"]:
         assert sum(rs.transfer_cost_rs for rs in state.rider_states.values()) > 0
 
-    # Restore previous plan must preserve delivered_before immutably!
-    restored = restore_previous_plan(state)
-    assert restored["status"] == "restored"
+    # An accepted physical handover must not be undone by restoring a route.
+    if prop["handover_orders"]:
+        with pytest.raises(ValueError, match="handover"):
+            restore_previous_plan(state)
+    else:
+        restored = restore_previous_plan(state)
+        assert restored["status"] == "restored"
     for oid in delivered_before:
         assert state.order_states[oid].status == "delivered"
 
@@ -286,7 +291,35 @@ def test_api_customer_token_isolation_concurrency_and_demo_mode(tmp_path: Path) 
         assert d6.status_code == 200
         d8 = client.post("/api/v1/demo-mode/step", json={"step": 8})
         assert d8.status_code == 200 and d8.json()["simulation"]["pending_proposal"] is not None
+        held_time = d8.json()["simulation"]["sim_time_s"]
+        for action in ("tick", "next_event", "resume"):
+            blocked = client.post("/api/v1/sim/control", json={"action": action})
+            assert blocked.status_code == 400
+        assert client.get("/api/v1/sim/state").json()["sim_time_s"] == held_time
         d10 = client.post("/api/v1/demo-mode/step", json={"step": 10})
         assert d10.status_code == 200 and d10.json()["simulation"]["pending_proposal"] is None
         d_rst = client.post("/api/v1/demo-mode/reset")
         assert d_rst.status_code == 200 and d_rst.json()["simulation"]["status"] == "idle"
+
+
+def test_service_snapshot_revisions_across_controls_reset_and_customer_tracking(tmp_path):
+    svc = RaahiService(db_path=tmp_path / "snapshot_revision.sqlite3")
+    try:
+        first = svc.get_simulation_snapshot()
+        started = svc.control_simulation("start")
+        paused = svc.control_simulation("pause")
+        reset = svc.control_simulation("reset")
+        assert first["sim_id"] == started["sim_id"] == paused["sim_id"]
+        assert reset["sim_id"] != first["sim_id"]
+        assert reset["status"] == "idle"
+        revisions = [int(s["snapshot_revision"]) for s in (first, started, paused, reset)]
+        assert revisions == sorted(set(revisions))
+        token = svc.list_customer_demo_tokens()[0]["token"]
+        customer = svc.get_customer_track_view(token)
+        assert customer is not None
+        assert int(customer["snapshot_revision"]) > revisions[-1]
+        assert "order_statuses" not in customer  # Single-order portal must remain isolated.
+        new_snapshot = svc.get_simulation_snapshot()
+        assert int(new_snapshot["snapshot_revision"]) > int(customer["snapshot_revision"])
+    finally:
+        svc.close()

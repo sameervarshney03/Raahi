@@ -17,6 +17,23 @@ from raahi.models import (
 )
 from raahi.storage import _settings_from_dict, _serialize_plan, deserialize_plan, now_ist_iso
 
+class SimulationSnapshotSequencer:
+    """Order HTTP and stream snapshots across resets, independent of simulation time.
+
+    Capture under the service's state lock, before releasing mutable state.
+    Nanosecond revisions are decimal strings to preserve JavaScript precision.
+    """
+
+    def __init__(self) -> None:
+        self._last_revision = 0
+
+    def capture(self, view: dict[str, Any]) -> dict[str, Any]:
+        self._last_revision = max(time.time_ns(), self._last_revision + 1)
+        result = copy.deepcopy(view)
+        result["snapshot_revision"] = str(self._last_revision)
+        return result
+
+
 ALLOWED_SIM_SPEEDS = (1, 2, 5, 10, 60)
 SimStatus = Literal["idle", "running", "paused", "completed"]
 LiveOrderStatus = Literal["pending", "delivered", "failed", "cancelled", "unassigned"]
@@ -37,6 +54,10 @@ class LiveOrderState:
     failure_prob: float = 0.0
     failure_reason: str = ""
     attempt_count: int = 0
+    retry_not_before_s: int | None = None
+    rescheduled_start_s: int | None = None
+    rescheduled_end_s: int | None = None
+    awaiting_hub_pickup: bool = False
     onboard_physical: bool = True
     transferred_from_rider: str | None = None
     landmark_note: str = ""
@@ -62,6 +83,52 @@ class LiveRiderState:
     completed_order_ids: list[str] = field(default_factory=list)
     carried_cancelled_order_ids: list[str] = field(default_factory=list)
     remaining_capacity_g: int = 15000
+
+
+def respects_rescheduled_window(ost: LiveOrderState | None, stop: Any) -> bool:
+    """A live slot change is a hard constraint on future handovers, not old route history."""
+    return ost is None or (
+        (ost.rescheduled_start_s is None or stop.service_start_s >= ost.rescheduled_start_s)
+        and (ost.rescheduled_end_s is None or stop.service_end_s <= ost.rescheduled_end_s)
+    )
+
+
+def live_scheduled_stops(state: SimulationState) -> dict[str, Any]:
+    """Valid pending delivery obligations, excluding invalid history and offline riders."""
+    return {
+        oid: stop for route in state.active_plan.routes
+        if state.rider_states[route.rider_id].available
+        for stop in route.stops for oid in stop.order_ids
+        if (ost := state.order_states.get(oid)) is not None
+        and ost.status == "pending" and ost.assigned_rider == route.rider_id
+        and ost.assigned_visit_id == stop.visit_id and respects_rescheduled_window(ost, stop)
+        and (ost.retry_not_before_s is None or stop.service_start_s >= ost.retry_not_before_s)
+    }
+
+
+def unresolved_live_order_ids(state: SimulationState) -> set[str]:
+    scheduled = live_scheduled_stops(state)
+    return {oid for oid, ost in state.order_states.items()
+            if ost.status == "unassigned" or (ost.status == "pending" and oid not in scheduled)}
+
+
+def physical_parcel_ids(state: SimulationState, rider_id: str) -> set[str]:
+    """Live custody, independent of whether a parcel has a planned stop."""
+    rs = state.rider_states[rider_id]
+    return {
+        oid for oid, ost in state.order_states.items()
+        if ost.assigned_rider == rider_id and ost.onboard_physical
+        and ost.status in ("pending", "failed")
+    } | set(rs.carried_cancelled_order_ids)
+
+
+def rider_can_load_at_hub(state: SimulationState, rider_id: str) -> bool:
+    """A waiting parcel can be loaded only by an available rider at the hub."""
+    rs = state.rider_states.get(rider_id)
+    route = next((r for r in state.active_plan.routes if r.rider_id == rider_id), None)
+    return bool(rs and rs.available and route and (
+        not route.stops or state.sim_time_s <= route.departure_s or state.sim_time_s >= route.return_arrival_s
+    ))
 
 
 @dataclass
@@ -96,6 +163,38 @@ class SimulationState:
     processed_event_keys: list[str] = field(default_factory=list)
     demo_mode_step: int = 0
     event_seq: int = 0
+
+
+def previous_plan_restore_block_reason(state: SimulationState) -> str | None:
+    """Return why the latest route-only checkpoint cannot safely be restored.
+
+    A checkpoint is not a physical-world snapshot: handovers, elapsed time,
+    and newly recorded disruptions cannot be undone by replaying old stops.
+    """
+    if not state.history_snapshots:
+        return None
+    snap = state.history_snapshots[-1]
+    if snap.get("hub_pickup_committed"):
+        return "Cannot restore after loading an urgent parcel from the hub. Compute a new route proposal."
+    if snap.get("availability_invalidated"):
+        return "Cannot restore a route that violates the customer's updated availability. Compute a new route proposal."
+    if snap.get("retry_activated"):
+        return "Cannot restore the failed delivery's old route after scheduling a retry. Compute a new route proposal."
+    previous_costs = snap.get("rider_transfer_costs", {})
+    if any(
+        abs(rs.transfer_cost_rs - float(previous_costs.get(rid, 0.0))) > 1e-6
+        for rid, rs in state.rider_states.items()
+    ):
+        return "Cannot restore after a parcel handover; the current custody and transfer costs must be preserved. Compute a new route proposal."
+    if "saved_at_s" not in snap or "disruption_count" not in snap:
+        return "This older checkpoint cannot be verified safely. Compute a new route proposal."
+    if state.sim_time_s != snap["saved_at_s"]:
+        return "Cannot restore after the simulation clock has advanced. Compute a new route proposal from the current positions."
+    if state.disruption_count != snap["disruption_count"] or state.pending_proposal is not None:
+        return "Cannot restore while a newer disruption or proposal exists. Resolve the current proposal first."
+    if any(rs.available != snap.get("rider_availability", {}).get(rid) for rid, rs in state.rider_states.items()):
+        return "Cannot restore after rider availability has changed. Compute a new route proposal."
+    return None
 
 
 def init_simulation_state(
@@ -136,7 +235,7 @@ def init_simulation_state(
             promised_end_s=o.effective_end_s,
             is_delayed=bool(eta_info and eta_info[2] > o.effective_end_s),
             failure_prob=eta_info[3] if eta_info else 0.0,
-            onboard_physical=True,
+            onboard_physical=eta_info is not None,
             confirmed_window_ist=(
                 f"{seconds_to_ist(o.confirmed_start_s)}–{seconds_to_ist(o.confirmed_end_s)}"
                 if o.has_confirmation
@@ -217,10 +316,18 @@ def append_timeline_event(
     return ev
 
 
+def require_clock_advance_allowed(state: SimulationState) -> None:
+    """Prevent manual time progression while a route decision is outstanding."""
+    if state.pending_proposal is not None:
+        raise ValueError("Simulation clock is held while a route proposal is pending. Accept or reject it first.")
+
+
 def advance_clock_wall(state: SimulationState, now_mono: float | None = None) -> int:
     """Advance simulation clock using wall-clock elapsed delta * speed when running."""
     now = time.monotonic() if now_mono is None else now_mono
-    if state.status != "running":
+    if state.status != "running" or state.pending_proposal is not None:
+        # Freeze the execution horizon while a proposal is reviewed, without
+        # changing the user's running/paused intent or accumulating elapsed time.
         state.last_tick_mono = now
         return 0
     dt_wall = max(0.0, now - state.last_tick_mono)

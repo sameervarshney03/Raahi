@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import copy
+import math
+import time
 from dataclasses import replace
 from typing import Any
 
-from raahi.live.models import LiveOrderState, SimulationState, append_timeline_event
-from raahi.live.movement import settle_and_evaluate_simulation
+from raahi.live.models import LiveOrderState, SimulationState, append_timeline_event, previous_plan_restore_block_reason, respects_rescheduled_window, rider_can_load_at_hub, physical_parcel_ids
+from raahi.live.movement import settle_and_evaluate_simulation, stranded_order_ids
 from raahi.live.replanning import (
     _extend_matrix_with_virtual_nodes,
     evaluate_disruption_and_propose,
+    capture_pre_disruption_cost,
 )
 from raahi.models import (
     Order,
@@ -129,6 +132,11 @@ def _sync_order_states_to_plan(state: SimulationState, plan: PlanResult) -> None
     for r in plan.routes:
         for st in r.stops:
             for oid in st.order_ids:
+                ost = state.order_states.get(oid)
+                if not respects_rescheduled_window(ost, st):
+                    continue
+                if ost and ost.retry_not_before_s is not None and st.service_start_s < ost.retry_not_before_s:
+                    continue
                 pr = plan.parcel_risks.get(oid)
                 p = pr.failure_prob if pr else state.order_states.get(oid, LiveOrderState(oid)).failure_prob
                 eta_map[oid] = (r.rider_id, st.visit_id, st.service_start_s, p)
@@ -144,8 +152,37 @@ def _sync_order_states_to_plan(state: SimulationState, plan: PlanResult) -> None
             ost.eta_s = eta_s
             ost.is_delayed = eta_s > ost.promised_end_s
             ost.failure_prob = p
+            if ost.awaiting_hub_pickup:
+                ost.awaiting_hub_pickup = False
+                ost.onboard_physical = True
+        elif (
+            ost.status == "pending"
+            and ost.assigned_rider in state.rider_states
+            and not state.rider_states[ost.assigned_rider].available
+        ):
+            # A parcel omitted by a recovery plan is still physically held by
+            # the offline rider. Removing its planned stop is not a handover.
+            ost.assigned_visit_id = None
+            ost.eta_s = None
+            ost.is_delayed = state.sim_time_s > ost.promised_end_s
+        elif ost.rescheduled_start_s is not None and ost.status == "pending":
+            # No feasible visit yet; retain physical custody for a future replan.
+            ost.assigned_visit_id = None
+            ost.eta_s = None
+            ost.is_delayed = state.sim_time_s > ost.promised_end_s
+        elif ost.retry_not_before_s is not None:
+            # An omitted retry is not a successful handover. Keep its custody.
+            ost.status = "failed"
+            ost.assigned_visit_id = None
+            ost.eta_s = None
+        elif ost.status == "pending" and ost.onboard_physical and ost.assigned_rider in state.rider_states:
+            # An omitted delivery is not a physical unload.
+            ost.assigned_visit_id = None
+            ost.eta_s = None
+            ost.is_delayed = state.sim_time_s > ost.promised_end_s
         else:
             ost.status = "unassigned"
+            ost.onboard_physical = False
             ost.assigned_rider = None
             ost.assigned_visit_id = None
             ost.eta_s = None
@@ -158,25 +195,50 @@ def trigger_disruption(
     params: dict[str, Any],
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Apply a realistic operational disruption, run Scenario A/B/C analysis, and create a pending proposal."""
+    """Commit a disruption and its recovery proposal together, or neither."""
+    if idempotency_key and idempotency_key in state.processed_event_keys:
+        view = settle_and_evaluate_simulation(state)
+        proposal = state.pending_proposal
+        return {
+            "accepted": True,
+            "deduplicated": True,
+            "message": f"Duplicate event key '{idempotency_key}' ignored cleanly.",
+            "proposal": proposal,
+            "explanation": proposal.get("explanation") if proposal else None,
+            "simulation": view,
+        }
+
+    # Validation, event mutations, and replanning must all succeed before we
+    # publish anything to the live state. The service holds its simulation lock
+    # during this operation; a failed request leaves the existing proposal,
+    # rider custody, costs, and idempotency keys intact for a clean retry.
+    staged = copy.deepcopy(state)
+    result = _apply_disruption(staged, rb, event_type, params)
     if idempotency_key:
-        if idempotency_key in state.processed_event_keys:
-            return {
-                "accepted": True,
-                "deduplicated": True,
-                "message": f"Duplicate event key '{idempotency_key}' ignored cleanly.",
-                "proposal": state.pending_proposal,
-            }
-        state.processed_event_keys.append(idempotency_key)
+        staged.processed_event_keys.append(idempotency_key)
+    # Preserve the identity of the SimulationState held by the service/demo.
+    vars(state).update(vars(staged))
+    return result
+
+
+def _apply_disruption(
+    state: SimulationState,
+    rb: RiskModelBundle,
+    event_type: str,
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    """Apply an event to an isolated working state and evaluate recovery."""
 
     # First settle current clock state so completed deliveries before now stay strictly frozen
     settle_and_evaluate_simulation(state)
 
     # Snapshot pre-disruption active plan so Scenario A = exact state before this disruption
     state.pre_disruption_plan = copy.deepcopy(state.active_plan)
+    pre_disruption_cost = capture_pre_disruption_cost(state)
     order_map = {o.order_id: o for o in state.orders}
     settings = state.settings
     new_order_obj: Order | None = None
+    retry_order: Order | None = None
     event_extra: dict[str, Any] = {}
 
     if event_type == "customer_unavailable":
@@ -196,14 +258,25 @@ def trigger_disruption(
 
         old_o = order_map[oid]
         # Allow customer availability rescheduling within shift bounds
-        ns = max(ns, state.sim_time_s)
+        ns = max(ns, state.sim_time_s, settings.shift_start_s)
         if ns + min_svc_s > ne:
             raise ValueError(
                 f"New availability {new_start_ist}–{new_end_ist} already passed relative to current clock {seconds_to_ist(state.sim_time_s)} IST."
             )
-        updated_o = replace(old_o, confirmed_start_s=ns, confirmed_end_s=ne)
+        if ns + min_svc_s > settings.shift_end_s:
+            raise ValueError("New availability does not allow delivery within the rider shift.")
+        # Explicit customer rescheduling replaces the old promised window;
+        # ordinary initial confirmations still intersect the original window.
+        updated_o = replace(old_o, window_start_s=ns, window_end_s=ne, confirmed_start_s=ns, confirmed_end_s=ne)
         state.orders = [updated_o if o.order_id == oid else o for o in state.orders]
         ost.promised_end_s = updated_o.effective_end_s
+        ost.rescheduled_start_s = ns
+        ost.rescheduled_end_s = ne
+        if not any(oid in st.order_ids and respects_rescheduled_window(ost, st)
+                   for r in state.active_plan.routes if r.rider_id == ost.assigned_rider for st in r.stops):
+            ost.eta_s = None
+            ost.assigned_visit_id = None
+            ost.is_delayed = state.sim_time_s > ost.promised_end_s
         ost.confirmed_window_ist = f"{seconds_to_ist(ns)}–{seconds_to_ist(ne)}"
         if not old_o.has_confirmation:
             state.incurred_contact_rs += settings.contact_cost_rs
@@ -228,7 +301,7 @@ def trigger_disruption(
         area = str(params.get("area", "HSR"))
         multiplier = float(params.get("multiplier", 1.6))
         duration_min = int(params.get("duration_min", 60))
-        if multiplier < 1.05 or multiplier > 4.0:
+        if not math.isfinite(multiplier) or not 1.05 <= multiplier <= 4.0:
             raise ValueError("Traffic multiplier must be between 1.05 and 4.0.")
         if duration_min < 5 or duration_min > 480:
             raise ValueError("Duration must be between 5 and 480 minutes.")
@@ -264,13 +337,10 @@ def trigger_disruption(
         rs.status = "broken_down"
         affected = rid
 
-        r_route = next((r for r in state.active_plan.routes if r.rider_id == rid), None)
-        stranded = [
-            oid
-            for st in (r_route.stops if r_route else [])
-            for oid in st.order_ids
-            if oid in state.order_states and state.order_states[oid].status == "pending"
-        ]
+        stranded = sorted(
+            oid for oid in stranded_order_ids(state)
+            if state.order_states[oid].assigned_rider == rid
+        )
         event_extra = {
             "rider_id": rid,
             "breakdown_coords": [round(rs.lat, 5), round(rs.lon, 5)],
@@ -285,24 +355,36 @@ def trigger_disruption(
     elif event_type == "road_closure":
         from_loc = str(params.get("from_loc", settings.depot_id)).strip()
         to_loc = str(params.get("to_loc", "")).strip()
-        if not to_loc or to_loc not in state.base_matrix.coords or from_loc not in state.base_matrix.coords:
-            # Default cleanly to first upcoming pending leg in active plan
+        coords = state.base_matrix.coords
+        if from_loc not in coords or (to_loc and to_loc not in coords):
+            raise ValueError("Provide distinct valid location IDs for road closure.")
+        if not to_loc:
+            # Only infer a corridor when no destination is supplied.
+            # Skip same-location stops, completed deliveries, and invalid nodes.
             for r in state.active_plan.routes:
                 for idx, st in enumerate(r.stops):
-                    if state.order_states.get(st.order_ids[0], LiveOrderState("")).status == "pending":
-                        from_loc = settings.depot_id if idx == 0 else r.stops[idx - 1].entrance_id
-                        to_loc = st.entrance_id
+                    previous = settings.depot_id if idx == 0 else r.stops[idx - 1].entrance_id
+                    if previous not in coords or st.entrance_id not in coords or previous == st.entrance_id:
+                        continue
+                    if any(oid in state.order_states and state.order_states[oid].status == "pending"
+                           for oid in st.order_ids):
+                        if "from_loc" in params and previous != from_loc:
+                            continue
+                        from_loc, to_loc = previous, st.entrance_id
                         break
                 if to_loc:
                     break
-        if not from_loc or not to_loc or from_loc == to_loc:
+        if from_loc not in coords or to_loc not in coords or from_loc == to_loc:
             raise ValueError("Provide distinct valid location IDs for road closure.")
+        bidirectional = params.get("bidirectional", True)
+        if not isinstance(bidirectional, bool):
+            raise ValueError("Road closure bidirectional must be a boolean.")
 
         state.road_closures.append(
             {
                 "from_loc": from_loc,
                 "to_loc": to_loc,
-                "bidirectional": bool(params.get("bidirectional", True)),
+                "bidirectional": bidirectional,
                 "mode_note": "Simulated local road-graph exclusion (OSRM turn-exclusion unsupported offline)",
                 "closed_at_ist": seconds_to_ist(state.sim_time_s),
             }
@@ -324,13 +406,22 @@ def trigger_disruption(
         ent_id = str(params.get("entrance_id", "E_URG01")).strip() or f"E_{oid}"
         lat = float(params.get("lat", 12.9155))
         lon = float(params.get("lon", 77.6412))
+        if not math.isfinite(lat) or not math.isfinite(lon) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError("Urgent order coordinates must be finite, valid latitude and longitude.")
+        if ent_id == settings.depot_id or ent_id.startswith(("CUR_", "HANDOVER_")):
+            raise ValueError("Urgent order entrance ID is reserved for routing infrastructure.")
+        if ent_id in state.base_matrix.coords:
+            old_lat, old_lon = state.base_matrix.coords[ent_id]
+            if abs(old_lat - lat) > 1e-6 or abs(old_lon - lon) > 1e-6:
+                raise ValueError("Entrance ID already exists with different coordinates; use a unique entrance ID.")
         weight_g = int(params.get("weight_g", 1100))
         if weight_g <= 0 or weight_g > settings.rider_capacity_g:
             raise ValueError(f"Weight must be between 1 and {settings.rider_capacity_g} g.")
         ws = ist_to_seconds(str(params.get("window_start_ist", "14:00")))
         we = ist_to_seconds(str(params.get("window_end_ist", "17:30")))
-        if we <= max(ws, state.sim_time_s) + 300:
-            raise ValueError("Urgent order window must end at least 5 minutes after current simulated time.")
+        svc_s = (settings.entry_service_min + settings.per_parcel_service_min) * 60
+        if max(ws, state.sim_time_s, settings.shift_start_s) + svc_s > min(we, settings.shift_end_s):
+            raise ValueError("Urgent order window must allow service within the rider shift.")
         payment = "COD" if str(params.get("payment", "COD")).upper() == "COD" else "prepaid"
         addr_type = "office" if str(params.get("address_type", "home")).lower() == "office" else "home"
 
@@ -360,11 +451,14 @@ def trigger_disruption(
         p_init = rb.score_order_slot(new_order_obj, slot_for_time(max(ws, state.sim_time_s)))[0] if rb.available else 0.0
         state.order_states[oid] = LiveOrderState(
             order_id=oid,
-            status="pending",
+            status="unassigned",
             promised_end_s=we,
             failure_prob=p_init,
-            onboard_physical=True,
+            onboard_physical=False,
+            awaiting_hub_pickup=True,
         )
+        if state.status == "completed":
+            state.status = "paused"
         affected = oid
         title = f"Urgent Order Inserted: {oid}"
         summary = (
@@ -377,19 +471,21 @@ def trigger_disruption(
         if oid not in order_map:
             raise ValueError(f"Order '{oid}' not found.")
         ost = state.order_states[oid]
-        if ost.status != "pending":
+        if ost.status != "pending" and not (ost.status == "unassigned" and ost.awaiting_hub_pickup):
             raise ValueError(f"Order '{oid}' is '{ost.status}' and cannot be cancelled.")
         ost.status = "cancelled"
+        ost.awaiting_hub_pickup = False
         ost.failure_prob = 0.0
         assigned_rid = ost.assigned_rider
         carried_back = False
         if assigned_rid:
             r_route = next((r for r in state.active_plan.routes if r.rider_id == assigned_rid), None)
             rs = state.rider_states.get(assigned_rid)
-            if r_route and rs and r_route.stops and state.sim_time_s >= r_route.departure_s:
+            if r_route and rs and ost.onboard_physical and not rider_can_load_at_hub(state, assigned_rid):
                 if oid not in rs.carried_cancelled_order_ids:
                     rs.carried_cancelled_order_ids.append(oid)
                 carried_back = True
+        ost.onboard_physical = carried_back
         affected = oid
         event_extra = {"order_id": oid, "carried_on_van_to_hub": carried_back, "rider_id": assigned_rid}
         title = f"Order Cancelled: {oid}"
@@ -408,7 +504,7 @@ def trigger_disruption(
         if oid not in order_map:
             raise ValueError(f"Order '{oid}' not found.")
         ost = state.order_states[oid]
-        if ost.status not in ("pending", "failed"):
+        if ost.status != "pending":
             raise ValueError(f"Order '{oid}' is already '{ost.status}'.")
         if ost.attempt_count >= 2:
             raise ValueError(f"Order '{oid}' has already exhausted maximum 1 same-day retry.")
@@ -417,6 +513,7 @@ def trigger_disruption(
         ost.attempt_count += 1
         ost.failure_reason = reason
         ost.completed_at_s = state.sim_time_s
+        ost.eta_s = None
         state.incurred_retry_rs += settings.retry_cost_rs
 
         # Evaluate if same-day reattempt is requested
@@ -424,9 +521,13 @@ def trigger_disruption(
         if evaluate_reattempt and ost.attempt_count == 1:
             # Make parcel re-eligible as pending for same-day afternoon/evening retry evaluation
             old_o = order_map[oid]
-            re_s = max(state.sim_time_s + 900, old_o.window_start_s)
-            if re_s + 300 <= min(settings.shift_end_s, old_o.window_end_s):
-                ost.status = "pending"
+            re_s = max(state.sim_time_s + 900, old_o.effective_start_s)
+            svc_s = (settings.entry_service_min + settings.per_parcel_service_min) * 60
+            if (ost.assigned_rider in state.rider_states
+                and state.rider_states[ost.assigned_rider].available
+                and re_s + svc_s <= min(settings.shift_end_s, old_o.effective_end_s)):
+                ost.retry_not_before_s = re_s
+                retry_order = replace(old_o, window_start_s=re_s)
         affected = oid
         event_extra = {"order_id": oid, "failure_reason": reason, "attempt_number": ost.attempt_count}
         title = f"Failed Handover Attempt #{ost.attempt_count}: {oid}"
@@ -450,6 +551,8 @@ def trigger_disruption(
         trigger_event=title,
         affected_target=affected,
         new_order=new_order_obj,
+        retry_order=retry_order,
+        pre_disruption_cost=pre_disruption_cost,
     )
     state.pending_proposal = proposal
     eval_snap = settle_and_evaluate_simulation(state)
@@ -472,33 +575,94 @@ def accept_pending_proposal(state: SimulationState, proposal_id: str | None = No
     if proposal_id and prop["proposal_id"] != proposal_id:
         raise ValueError(f"Proposal '{proposal_id}' does not match active pending proposal '{prop['proposal_id']}'.")
 
+    # Exact timestamps are required; minute-formatted display strings cannot
+    # establish whether a proposal is still valid at the execution horizon.
+    if prop.get("created_at_s") is None or prop.get("created_disruption_count") is None:
+        raise ValueError("Proposal timestamp or version cannot be verified. Reject it and compute a fresh proposal.")
+    if prop["created_at_s"] != state.sim_time_s or prop["created_disruption_count"] != state.disruption_count:
+        raise ValueError("This proposal is stale. Reject it and compute a fresh proposal from the current simulation.")
+
+    new_plan = deserialize_plan(prop["proposed_plan_serialized"])
+    hub_pickups = {oid: r.rider_id for r in new_plan.routes for st in r.stops for oid in st.order_ids
+                   if oid in state.order_states and state.order_states[oid].awaiting_hub_pickup}
+    if any(not rider_can_load_at_hub(state, rid) for rid in hub_pickups.values()):
+        raise ValueError("An urgent parcel is still at the hub; the proposed rider cannot load it. Compute a fresh proposal.")
+
+    # Validate actual post-acceptance custody rather than trusting a serialized
+    # route's peak-load number (including proposals saved by older versions).
+    preview = copy.copy(state)
+    preview.order_states = copy.deepcopy(state.order_states)
+    _sync_order_states_to_plan(preview, new_plan)
+    weights = {order.order_id: order.weight_g for order in state.orders}
+    for rid, rs in state.rider_states.items():
+        if not rs.available:
+            continue
+        projected_load = sum(weights.get(oid, 0) for oid in physical_parcel_ids(preview, rid))
+        if projected_load > state.settings.rider_capacity_g:
+            raise ValueError(f"Rider {rid} capacity exceeded ({projected_load} g). Compute a fresh proposal.")
+
     # Save rollback snapshot BEFORE applying Scenario C (preserving completed delivery timestamps cleanly!)
     state.history_snapshots.append(
         {
             "snapshot_tag": f"BEFORE_{prop['proposal_id']}",
             "saved_at_ist": seconds_to_ist(state.sim_time_s),
+            "saved_at_s": state.sim_time_s,
+            "disruption_count": state.disruption_count,
+            "rider_availability": {rid: rs.available for rid, rs in state.rider_states.items()},
             "trigger_event": prop["trigger_event"],
             "active_plan": _serialize_plan(state.active_plan),
             "rider_transfer_costs": {rid: rs.transfer_cost_rs for rid, rs in state.rider_states.items()},
+            "hub_pickup_committed": sorted(hub_pickups),
+            "availability_invalidated": any(
+                ost.status == "pending" and ost.rescheduled_start_s is not None
+                and not any(oid in st.order_ids and respects_rescheduled_window(ost, st)
+                            for r in state.active_plan.routes if r.rider_id == ost.assigned_rider for st in r.stops)
+                for oid, ost in state.order_states.items()
+            ),
         }
     )
 
-    new_plan = deserialize_plan(prop["proposed_plan_serialized"])
     state.active_plan = new_plan
+    # Only an accepted, feasible new visit can reactivate a failed parcel.
+    activated = []
+    for oid in prop.get("retry_order_ids", []):
+        ost = state.order_states.get(oid)
+        if not ost or ost.status != "failed" or ost.retry_not_before_s is None:
+            continue
+        if any(r.rider_id == ost.assigned_rider and state.rider_states[r.rider_id].available
+               and r.is_feasible and oid in st.order_ids and st.service_start_s >= ost.retry_not_before_s
+               for r in new_plan.routes for st in r.stops):
+            ost.status = "pending"
+            ost.completed_at_s = None
+            activated.append(oid)
+    state.history_snapshots[-1]["retry_activated"] = activated
 
     # Update physical transfer charges and pending order ETAs
     for rid, tc in prop.get("rider_transfer_costs", {}).items():
         if rid in state.rider_states:
             state.rider_states[rid].transfer_cost_rs += float(tc)
 
+    new_assignments = {
+        oid: route.rider_id
+        for route in new_plan.routes
+        if state.rider_states[route.rider_id].available
+        for stop in route.stops
+        for oid in stop.order_ids
+        if respects_rescheduled_window(state.order_states.get(oid), stop)
+    }
     for oid in prop.get("handover_orders", []):
-        if oid in state.order_states:
-            state.order_states[oid].transferred_from_rider = state.order_states[oid].assigned_rider
+        ost = state.order_states.get(oid)
+        if (
+            ost and ost.status == "pending" and oid in new_assignments
+            and ost.assigned_rider != new_assignments[oid]
+        ):
+            ost.transferred_from_rider = ost.assigned_rider
 
     _sync_order_states_to_plan(state, new_plan)
     # Clear old stored route geometries for re-routed riders so schematic/OSRM cleanly reflects updated sequence
     state.route_geometries = {}
     state.pending_proposal = None
+    state.last_tick_mono = time.monotonic()
 
     append_timeline_event(
         state,
@@ -506,9 +670,9 @@ def accept_pending_proposal(state: SimulationState, proposal_id: str | None = No
         title=f"Accepted Proposal ({prop['trigger_event']})",
         summary=(
             f"Dispatcher accepted dynamic reoptimisation {prop['proposal_id']}: "
-            f"estimated loss avoided ₹{prop['cost_analysis']['estimated_loss_avoided_rs']:.2f}."
+            f"estimated fallback minus recovery cost ₹{prop['cost_analysis']['estimated_loss_avoided_rs']:.2f}."
         ),
-        details={"proposal_id": prop["proposal_id"], "cost_analysis": prop["cost_analysis"]},
+        details={"proposal_id": prop["proposal_id"], "cost_analysis": prop["cost_analysis"], "explanation": prop.get("explanation")},
     )
     sim_view = settle_and_evaluate_simulation(state)
     return {"status": "accepted", "proposal_id": prop["proposal_id"], "simulation": sim_view}
@@ -523,28 +687,35 @@ def reject_pending_proposal(state: SimulationState, proposal_id: str | None = No
         raise ValueError(f"Proposal '{proposal_id}' mismatch.")
 
     state.pending_proposal = None
+    state.last_tick_mono = time.monotonic()
+    stranded = sorted(stranded_order_ids(state))
     append_timeline_event(
         state,
         event_type="proposal_rejected",
         title=f"Rejected Proposal ({prop['trigger_event']})",
-        summary=f"Dispatcher rejected proposed route update {prop['proposal_id']}; continuing current plan.",
-        details={"proposal_id": prop["proposal_id"]},
+        summary=(
+            f"Dispatcher rejected proposed route update {prop['proposal_id']}; continuing current plan."
+            + (f" {len(stranded)} parcel(s) remain stranded and require recovery." if stranded else "")
+        ),
+        details={"proposal_id": prop["proposal_id"], "stranded_orders": stranded, "explanation": prop.get("explanation")},
     )
     sim_view = settle_and_evaluate_simulation(state)
     return {"status": "rejected", "proposal_id": prop["proposal_id"], "simulation": sim_view}
 
 
 def restore_previous_plan(state: SimulationState) -> dict[str, Any]:
-    """Restore previous accepted plan without rewriting any completed or failed delivery history."""
+    """Restore a route-only checkpoint when doing so cannot undo live execution."""
     if not state.history_snapshots:
         raise ValueError("No previous plan snapshot available to restore.")
+    block_reason = previous_plan_restore_block_reason(state)
+    if block_reason:
+        raise ValueError(block_reason)
 
-    snap = state.history_snapshots.pop()
+    snap = state.history_snapshots[-1]
     restored = deserialize_plan(snap["active_plan"])
+    state.history_snapshots.pop()
     state.active_plan = restored
-    for rid, tc in snap.get("rider_transfer_costs", {}).items():
-        if rid in state.rider_states:
-            state.rider_states[rid].transfer_cost_rs = float(tc)
+    # Incurred costs are an execution ledger, never a rollback target.
 
     # IMPORTANT: Only pending ETAs are restored; completed/failed/cancelled statuses stay untouched!
     _sync_order_states_to_plan(state, restored)

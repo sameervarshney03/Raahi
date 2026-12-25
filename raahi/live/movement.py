@@ -5,8 +5,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from raahi.costs import compute_labour_cost_rs, compute_plan_cost
-from raahi.live.models import SimulationState, append_timeline_event
+from raahi.costs import compute_labour_cost_rs
+from raahi.live.models import SimulationState, append_timeline_event, previous_plan_restore_block_reason, respects_rescheduled_window, physical_parcel_ids, live_scheduled_stops, unresolved_live_order_ids
 from raahi.models import RiderRoute, RouteStop, seconds_to_ist
 from raahi.travel import classify_routing_mode, haversine_metres
 
@@ -146,6 +146,17 @@ def slice_route_leg_geometries(
     return legs
 
 
+def stranded_order_ids(state: SimulationState) -> set[str]:
+    """Pending parcels whose assigned rider is unavailable, not unassigned parcels."""
+    return {
+        oid
+        for oid, ost in state.order_states.items()
+        if ost.status == "pending"
+        and ost.assigned_rider in state.rider_states
+        and not state.rider_states[ost.assigned_rider].available
+    }
+
+
 def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
     """Deterministically evaluate deliveries, rider movement poses, segment geometries, and live costs at sim_time_s."""
     t = state.sim_time_s
@@ -180,10 +191,24 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
             if t >= st.service_end_s:
                 for oid in st.order_ids:
                     ost = state.order_states.get(oid)
-                    if ost and ost.status == "pending":
+                    if (ost and ost.status == "pending" and ost.onboard_physical
+                            and ost.assigned_rider == route.rider_id
+                            and ost.assigned_visit_id == st.visit_id):
+                        if ost.rescheduled_start_s is not None and (
+                            not respects_rescheduled_window(ost, st)
+                            or ost.assigned_rider != route.rider_id
+                            or ost.assigned_visit_id != st.visit_id
+                        ):
+                            continue
+                        if ost.retry_not_before_s is not None and (
+                            st.service_start_s < ost.retry_not_before_s
+                            or ost.assigned_rider != route.rider_id
+                            or ost.assigned_visit_id != st.visit_id
+                        ):
+                            continue
                         ost.status = "delivered"
                         ost.completed_at_s = st.service_end_s
-                        ost.attempt_count = max(1, ost.attempt_count)
+                        ost.attempt_count += 1
                         ost.onboard_physical = False
                         if oid not in rs.completed_order_ids:
                             rs.completed_order_ids.append(oid)
@@ -198,11 +223,24 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
             details={"order_ids": newly_delivered},
         )
 
+    # A rejected recovery proposal cannot undo a physical breakdown. Keep custody
+    # and pending status, but invalidate ETAs and track overdue stranded parcels.
+    stranded_ids = stranded_order_ids(state)
+    for oid in stranded_ids:
+        ost = state.order_states[oid]
+        ost.eta_s = None
+        ost.is_delayed = t > ost.promised_end_s
+    for ost in state.order_states.values():
+        if ost.status == "pending" and ost.eta_s is None:
+            ost.is_delayed = t > ost.promised_end_s
+
     # Compute live rider telemetry, positions, completed/remaining polylines, and incurred travel/time
     riders_telemetry: list[dict[str, Any]] = []
     total_incurred_dist_m = 0
     total_incurred_paid_s = 0
     total_transfer_cost_rs = 0.0
+    projected_dist_m = 0
+    projected_paid_s = 0
 
     for route in state.active_plan.routes:
         rs = state.rider_states[route.rider_id]
@@ -213,21 +251,25 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
             state.route_geometries.get(route.rider_id),
         )
 
-        # Calculate remaining weight physically carried on this rider (including cancelled parcels still in bag!)
-        pending_load = sum(
-            order_map[oid].weight_g
-            for st in route.stops
-            for oid in st.order_ids
-            if oid in order_map
-            and oid in state.order_states
-            and state.order_states[oid].status in ("pending", "failed")
-            and state.order_states[oid].onboard_physical
+        # An accepted recovery plan can omit unrescued stops without moving
+        # those parcels. Include live custody in telemetry and physical load.
+        assigned_oids = list(dict.fromkeys(oid for st in route.stops for oid in st.order_ids))
+        assigned_oids = [oid for oid in assigned_oids if not (
+            oid in state.order_states and state.order_states[oid].status in ("pending", "failed")
+            and state.order_states[oid].assigned_rider != route.rider_id
+        )]
+        assigned_oids.extend(oid for oid, ost in state.order_states.items()
+            if ost.status == "pending" and ost.rescheduled_start_s is not None
+            and ost.assigned_rider == route.rider_id and oid not in assigned_oids)
+        assigned_oids.extend(
+            oid for oid in sorted(stranded_ids)
+            if state.order_states[oid].assigned_rider == route.rider_id
+            and oid not in assigned_oids
         )
-        cancelled_carried_load = sum(
-            order_map[oid].weight_g for oid in rs.carried_cancelled_order_ids if oid in order_map
-        )
-        current_load_g = pending_load + cancelled_carried_load
-        rs.remaining_capacity_g = max(0, settings.rider_capacity_g - current_load_g)
+
+        # Pending/failed parcels can remain in the bag without a route visit.
+        assigned_oids.extend(oid for oid in sorted(physical_parcel_ids(state, route.rider_id))
+                             if oid not in assigned_oids)
 
         completed_coords_list: list[list[list[float]]] = []
         remaining_coords_list: list[list[list[float]]] = []
@@ -263,16 +305,24 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
             rs.incurred_distance_m = incurred_dist_m
             rs.incurred_paid_s = incurred_paid_s
 
-        # Once rider reaches returned state, drop cancelled physical returns back at hub
-        if rs.status == "returned" and rs.carried_cancelled_order_ids:
+        # Unload cancelled/failed returns at the hub, but do not erase any
+        # remaining pending parcel's reserved capacity.
+        if rs.status == "returned":
+            for oid in physical_parcel_ids(state, route.rider_id):
+                ost = state.order_states.get(oid)
+                if ost and ost.status in ("cancelled", "failed"):
+                    ost.onboard_physical = False
             rs.carried_cancelled_order_ids.clear()
-            rs.remaining_capacity_g = settings.rider_capacity_g
+        current_load_g = sum(order_map[oid].weight_g
+                             for oid in physical_parcel_ids(state, route.rider_id) if oid in order_map)
+        rs.remaining_capacity_g = max(0, settings.rider_capacity_g - current_load_g)
 
         total_incurred_dist_m += incurred_dist_m
         total_incurred_paid_s += incurred_paid_s
         total_transfer_cost_rs += rs.transfer_cost_rs
+        projected_dist_m += max(incurred_dist_m, route.total_distance_m) if rs.available else incurred_dist_m
+        projected_paid_s += max(incurred_paid_s, route.total_paid_s) if rs.available else incurred_paid_s
 
-        assigned_oids = [oid for st in route.stops for oid in st.order_ids]
         completed_oids = [
             oid for oid in assigned_oids if state.order_states.get(oid) and state.order_states[oid].status == "delivered"
         ]
@@ -287,10 +337,12 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
         if settings.payment_model == "fixed_shift":
             rider_labour_rs = ((settings.shift_end_s - settings.shift_start_s) / 60.0) * settings.labour_rate_per_min
         else:
-            rider_labour_rs = (route.total_paid_s / 60.0) * settings.labour_rate_per_min
-        rider_travel_rs = (route.total_distance_m / 1000.0) * settings.travel_rate_per_km
+            paid_s = max(incurred_paid_s, route.total_paid_s) if rs.available else incurred_paid_s
+            rider_labour_rs = (paid_s / 60.0) * settings.labour_rate_per_min
+        distance_m = max(incurred_dist_m, route.total_distance_m) if rs.available else incurred_dist_m
+        rider_travel_rs = (distance_m / 1000.0) * settings.travel_rate_per_km
         rider_retry_rs = sum(
-            state.order_states[oid].failure_prob * settings.retry_cost_rs
+            (1.0 if oid in stranded_ids else state.order_states[oid].failure_prob) * settings.retry_cost_rs
             for oid in assigned_oids
             if oid in state.order_states and state.order_states[oid].status == "pending"
         )
@@ -312,10 +364,10 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
                 "capacity_g": settings.rider_capacity_g,
                 "remaining_distance_km": round(rem_dist_m / 1000.0, 2),
                 "incurred_distance_km": round(incurred_dist_m / 1000.0, 2),
-                "total_distance_km": round(route.total_distance_m / 1000.0, 2),
+                "total_distance_km": round(distance_m / 1000.0, 2),
                 "next_destination": next_dest,
                 "next_eta_ist": next_eta,
-                "expected_return_ist": seconds_to_ist(route.return_arrival_s) if route.stops else "—",
+                "expected_return_ist": seconds_to_ist(route.return_arrival_s) if rs.available and route.stops else "—",
                 "operating_cost_rs": rider_op_cost_rs,
                 "transfer_cost_rs": round(rs.transfer_cost_rs, 2),
                 "completed_segments": completed_coords_list,
@@ -325,7 +377,12 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
         )
 
     # Check if all active riders completed their shifts & no pending orders remain
-    any_pending = any(ost.status == "pending" for ost in state.order_states.values())
+    any_pending = any(ost.status == "pending" or (
+        ost.status == "unassigned" and ost.awaiting_hub_pickup
+        and oid in order_map and max(t, order_map[oid].effective_start_s)
+        + (settings.entry_service_min + settings.per_parcel_service_min) * 60
+        <= min(settings.shift_end_s, order_map[oid].effective_end_s)
+    ) for oid, ost in state.order_states.items())
     all_returned_or_idle = all(
         (not rs.available) or rs.status in ("returned", "at_depot_idle")
         for rs in state.rider_states.values()
@@ -343,6 +400,8 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
     stop_markers: list[dict[str, Any]] = []
     for route in state.active_plan.routes:
         for st in route.stops:
+            obsolete_window = bool(st.order_ids) and all(oid in state.order_states and state.order_states[oid].status == "pending"
+                and not respects_rescheduled_window(state.order_states[oid], st) for oid in st.order_ids)
             statuses = [state.order_states[oid].status for oid in st.order_ids if oid in state.order_states]
             max_risk = max(
                 (state.order_states[oid].failure_prob for oid in st.order_ids if oid in state.order_states),
@@ -371,8 +430,8 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
                     "lat": st.lat,
                     "lon": st.lon,
                     "order_ids": list(st.order_ids),
-                    "eta_ist": seconds_to_ist(st.service_start_s),
-                    "service_end_ist": seconds_to_ist(st.service_end_s),
+                    "eta_ist": "\u2014" if obsolete_window or any(oid in stranded_ids for oid in st.order_ids) else seconds_to_ist(st.service_start_s),
+                    "service_end_ist": "\u2014" if obsolete_window or any(oid in stranded_ids for oid in st.order_ids) else seconds_to_ist(st.service_end_s),
                     "marker_state": marker_state,
                     "max_risk": round(max_risk, 4),
                     "delayed": delayed,
@@ -390,19 +449,18 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
     )
 
     # Projected total cost respecting live incurred + remaining plan + transfers without double counting
-    plan_bd = compute_plan_cost(
-        state.active_plan,
-        original_order_count=len(state.orders),
-        contact_count=int(round(state.incurred_contact_rs / max(0.01, settings.contact_cost_rs)))
-        if settings.contact_cost_rs > 0
-        else 0,
-        settings=settings,
-        risk_available=True,
-    )
-    pending_exp_retry = sum(
-        ost.failure_prob * settings.retry_cost_rs
-        for ost in state.order_states.values()
-        if ost.status == "pending"
+    # Match Scenario B's fallback policy: stranded parcels incur one full
+    # projected retry each, rather than a normal delivery-risk probability.
+    # Do not charge future travel or active-route labour for broken riders.
+    stranded_retry_rs = len(stranded_ids) * settings.retry_cost_rs
+    unresolved_ids = unresolved_live_order_ids(state)
+    scheduled = live_scheduled_stops(state)
+    pending_exp_retry = settings.retry_cost_rs * (
+        len(unresolved_ids) + sum(
+            max(state.order_states[oid].failure_prob,
+                0.85 if stop.service_end_s > stop.effective_window_end_s else 0.0)
+            for oid, stop in scheduled.items()
+        )
     )
     incurred_travel_rs = (total_incurred_dist_m / 1000.0) * settings.travel_rate_per_km
     if settings.payment_model == "fixed_shift":
@@ -415,8 +473,8 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
         2,
     )
     projected_total_rs = round(
-        plan_bd.travel_rs
-        + plan_bd.labour_rs
+        (projected_dist_m / 1000.0) * settings.travel_rate_per_km
+        + compute_labour_cost_rs(projected_paid_s / 60.0, settings)
         + state.incurred_retry_rs
         + pending_exp_retry
         + state.incurred_contact_rs
@@ -424,6 +482,7 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
         2,
     )
 
+    restore_block_reason = previous_plan_restore_block_reason(state)
     mat = state.effective_matrix
     routing_mode = classify_routing_mode(
         settings.routing_provider, mat.is_estimated, mat.fallback_used, mat.cache_hit
@@ -432,6 +491,8 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
     return {
         "sim_id": state.sim_id,
         "batch_id": state.batch_id,
+        "disruption_count": state.disruption_count,
+        "order_statuses": {oid: ost.status for oid, ost in state.order_states.items()},
         "status": state.status,
         "speed": state.speed,
         "sim_time_s": state.sim_time_s,
@@ -454,6 +515,8 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
             "failed_deliveries": failed_cnt,
             "cancelled_orders": cancelled_cnt,
             "unassigned_orders": unassigned_cnt,
+            "stranded_orders": len(stranded_ids),
+            "stranded_retry_exposure_rs": round(stranded_retry_rs, 2),
             "delayed_deliveries": delayed_cnt,
             "active_riders": sum(1 for r in riders_telemetry if r["available"]),
             "total_riders": len(riders_telemetry),
@@ -463,6 +526,9 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
             "incurred_retry_rs": round(state.incurred_retry_rs, 2),
             "contact_cost_rs": round(state.incurred_contact_rs, 2),
         },
+        "stranded_order_ids": sorted(stranded_ids),
+        "hub_waiting_order_ids": sorted(oid for oid, ost in state.order_states.items()
+                                        if ost.status == "unassigned" and ost.awaiting_hub_pickup),
         "riders": riders_telemetry,
         "stop_markers": stop_markers,
         "active_disruptions": {
@@ -471,7 +537,8 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
             "broken_riders": [rid for rid, rs in state.rider_states.items() if not rs.available],
         },
         "pending_proposal": state.pending_proposal,
-        "can_restore_previous": len(state.history_snapshots) > 0,
+        "can_restore_previous": bool(state.history_snapshots) and restore_block_reason is None,
+        "restore_block_reason": restore_block_reason,
         "timeline": state.timeline,
         "customer_requests": state.customer_requests,
         "demo_mode_step": state.demo_mode_step,

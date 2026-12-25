@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import copy
+import math
 import time
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Any
 
 from raahi.costs import compute_labour_cost_rs
 from raahi.grouping import build_compatible_visits, make_singleton_visits
-from raahi.live.models import SimulationState, append_timeline_event
+from raahi.live.models import SimulationState, append_timeline_event, respects_rescheduled_window, rider_can_load_at_hub, physical_parcel_ids, unresolved_live_order_ids
 from raahi.models import (
     Order,
     ParcelRisk,
@@ -35,9 +36,21 @@ def _extend_matrix_with_virtual_nodes(
     base_matrix: TravelMatrix,
     virtual_nodes: list[tuple[str, float, float]],
     settings: ScenarioSettings,
+    *,
+    traffic_multipliers: list[dict[str, Any]] | None = None,
 ) -> TravelMatrix:
-    """Return a TravelMatrix augmented with virtual current-position or new-order nodes."""
-    to_add = [(nid, lat, lon) for nid, lat, lon in virtual_nodes if nid not in base_matrix.coords]
+    """Augment a matrix; when replanning, preserve effective edges at known locations.
+
+    Off-node positions have estimated geometric connections, not road topology.
+    Only these fresh edges need active traffic applied; existing/aliased edges
+    already contain the effective traffic and closure detours.
+    """
+    to_add = []
+    seen = set(base_matrix.coords)
+    for nid, lat, lon in virtual_nodes:
+        if nid not in seen:
+            seen.add(nid)
+            to_add.append((nid, lat, lon))
     if not to_add:
         return base_matrix
 
@@ -57,6 +70,29 @@ def _extend_matrix_with_virtual_nodes(
             dist_m[i][j] = base_matrix.distance_m[i][j]
             dur_s[i][j] = base_matrix.duration_s[i][j]
 
+    aliases = {i: i for i in range(old_n)}
+    traffic_zones = []
+    if traffic_multipliers is not None:
+        # Local import avoids the disruption/replanning module dependency cycle.
+        from raahi.live.disruptions import _location_matches_area
+
+        for i in range(old_n, total_n):
+            lat, lon = new_coords[new_ids[i]]
+            for j in range(old_n):
+                known_lat, known_lon = new_coords[new_ids[j]]
+                if haversine_metres(lat, lon, known_lat, known_lon) <= 1.0:
+                    aliases[i] = j
+                    break
+        for zone in traffic_multipliers:
+            area = str(zone.get("area", "all"))
+            affected = {
+                i for i in range(total_n)
+                if _location_matches_area(
+                    new_ids[aliases.get(i, i)], *new_coords[new_ids[i]], area
+                )
+            }
+            traffic_zones.append((affected, max(1.0, float(zone.get("multiplier", 1.5)))))
+
     for i in range(total_n):
         lat1, lon1 = new_coords[new_ids[i]]
         for j in range(total_n):
@@ -64,10 +100,18 @@ def _extend_matrix_with_virtual_nodes(
                 continue
             if i < old_n and j < old_n:
                 continue
+            if i in aliases and j in aliases:
+                # Inherit asymmetric routes and unreachable sentinels exactly.
+                dist_m[i][j] = base_matrix.distance_m[aliases[i]][aliases[j]]
+                dur_s[i][j] = base_matrix.duration_s[aliases[i]][aliases[j]]
+                continue
             lat2, lon2 = new_coords[new_ids[j]]
             straight = haversine_metres(lat1, lon1, lat2, lon2)
             d_val = max(1, int(round(straight * settings.detour_factor))) if straight > 1.0 else 0
             t_val = max(1, int(round(d_val / speed_mps))) if d_val > 0 else 0
+            for affected, multiplier in traffic_zones:
+                if i in affected or j in affected:
+                    t_val = int(round(t_val * multiplier))
             dist_m[i][j] = d_val
             dur_s[i][j] = t_val
 
@@ -102,20 +146,107 @@ def _split_locked_and_open_stops(
     """
     locked_stops: list[RouteStop] = []
     open_order_ids: list[str] = []
+    valid_rescheduled = {
+        oid for st in route.stops for oid in st.order_ids
+        if oid in order_states and order_states[oid].status == "pending"
+        and order_states[oid].assigned_rider == route.rider_id
+        and order_states[oid].rescheduled_start_s is not None
+        and respects_rescheduled_window(order_states[oid], st)
+    }
 
     for st in route.stops:
         statuses = [order_states[oid].status for oid in st.order_ids if oid in order_states]
-        has_settled = any(s in ("delivered", "failed") for s in statuses)
+        has_settled = any(s == "delivered" for s in statuses) or any(
+            order_states[oid].status == "failed" and order_states[oid].retry_not_before_s is None
+            for oid in st.order_ids if oid in order_states
+        )
         ongoing = st.arrival_s <= t_now
         if ongoing or has_settled or (statuses and all(s == "cancelled" for s in statuses)):
             locked_stops.append(st)
             # Note: any still-pending sibling at an ongoing/locked stop remains committed there
         else:
             for oid in st.order_ids:
-                if oid in order_states and order_states[oid].status == "pending":
+                if oid in order_states and order_states[oid].status == "pending" and (
+                    order_states[oid].retry_not_before_s is None or st.service_start_s >= order_states[oid].retry_not_before_s
+                ):
+                    ost = order_states[oid]
+                    if ost.assigned_rider != route.rider_id or (
+                        ost.rescheduled_start_s is not None and oid in valid_rescheduled
+                        and not respects_rescheduled_window(ost, st)
+                    ):
+                        continue
                     open_order_ids.append(oid)
 
-    return locked_stops, open_order_ids
+    # Even a committed/finished old stop cannot freeze a parcel into a window
+    # the customer has changed. Preserve the travelled waypoint, not the obligation.
+    open_order_ids.extend(oid for oid, ost in order_states.items()
+        if ost.status == "pending" and ost.rescheduled_start_s is not None
+        and ost.assigned_rider == route.rider_id and oid not in valid_rescheduled)
+    committed_ids = {
+        oid for st in locked_stops for oid in st.order_ids
+        if oid in order_states and order_states[oid].assigned_visit_id == st.visit_id
+        and respects_rescheduled_window(order_states[oid], st)
+        and (order_states[oid].retry_not_before_s is None
+             or st.service_start_s >= order_states[oid].retry_not_before_s)
+    }
+    open_order_ids.extend(oid for oid, ost in order_states.items()
+        if ost.status == "pending" and ost.onboard_physical
+        and ost.assigned_rider == route.rider_id and oid not in committed_ids)
+    return locked_stops, list(dict.fromkeys(open_order_ids))
+
+
+def _offline_rider_stops_and_parcels(
+    state: SimulationState, route: RiderRoute, order_map: dict[str, Order]
+) -> tuple[list[RouteStop], list[str]]:
+    """Keep historical outcomes, but never lock a pending parcel to an offline route.
+
+    A previous accepted plan may have removed its stop entirely. The live order
+    state, not the obsolete schedule, is the authority for outstanding custody.
+    """
+    locked = []
+    for stop in route.stops:
+        settled = tuple(
+            oid for oid in stop.order_ids
+            if oid in state.order_states
+            and state.order_states[oid].status in ("delivered", "failed")
+        )
+        if settled:
+            locked.append(
+                stop if settled == stop.order_ids else replace(
+                    stop, order_ids=settled,
+                    visit_weight_g=sum(order_map[oid].weight_g for oid in settled),
+                )
+            )
+    pending = [
+        oid for oid, ost in state.order_states.items()
+        if ost.status == "pending" and ost.assigned_rider == route.rider_id
+    ]
+    return locked, pending
+
+
+def _reserved_load_for_replan(
+    state: SimulationState, rider_id: str, locked_stops: list[RouteStop],
+    suffix_visits: list[VisitGroup], order_map: dict[str, Order],
+    outgoing_ids: set[str] | None = None,
+) -> tuple[int, int]:
+    """Return retained ballast and committed load, excluding the candidate suffix.
+
+    Capacity is deliberately reserved before handovers; a parcel may be removed
+    from its original rider only when another tentative route has taken it.
+    Delivered history contributes no weight. A retry occupies one parcel slot.
+    """
+    suffix_ids = {oid for visit in suffix_visits for oid in visit.order_ids}
+    remaining = physical_parcel_ids(state, rider_id) - suffix_ids - (outgoing_ids or set())
+    committed_ids = {
+        oid for stop in locked_stops for oid in stop.order_ids
+        if oid in remaining and state.order_states[oid].status == "pending"
+        and state.order_states[oid].assigned_visit_id == stop.visit_id
+        and stop.service_end_s > state.sim_time_s
+        and respects_rescheduled_window(state.order_states[oid], stop)
+    }
+    def weight(ids: set[str]) -> int:
+        return sum(order_map[oid].weight_g for oid in ids if oid in order_map)
+    return weight(remaining - committed_ids), weight(committed_ids)
 
 
 def _replay_suffix_for_rider(
@@ -129,7 +260,7 @@ def _replay_suffix_for_rider(
     already_svc_s: int,
     already_travel_s: int,
     departure_s: int,
-    ballast_cancelled_weight_g: int,
+    retained_weight_g: int,
     locked_weight_g: int,
     matrix: TravelMatrix,
     settings: ScenarioSettings,
@@ -138,7 +269,7 @@ def _replay_suffix_for_rider(
     """Simulate locked prefix + candidate suffix visits and return (RiderRoute, transfer_cost_rs)."""
     violations: list[str] = []
     suffix_weight = sum(v.total_weight_g for v in suffix_visits)
-    peak_load_g = locked_weight_g + ballast_cancelled_weight_g + suffix_weight
+    peak_load_g = locked_weight_g + retained_weight_g + suffix_weight
     if peak_load_g > settings.rider_capacity_g:
         violations.append(
             f"Peak load {peak_load_g} g exceeds rider capacity {settings.rider_capacity_g} g."
@@ -147,7 +278,7 @@ def _replay_suffix_for_rider(
     stops_out: list[RouteStop] = list(locked_stops)
     cur_loc = start_loc_id
     cur_time = start_time_s
-    rem_load = ballast_cancelled_weight_g + suffix_weight
+    rem_load = retained_weight_g + suffix_weight
     total_dist = already_dist_m
     total_travel = already_travel_s
     total_wait = already_wait_s
@@ -249,7 +380,7 @@ def _replay_suffix_for_rider(
             transfer_cost,
         )
 
-    ret_loc = stops_out[-1].entrance_id if not suffix_visits and cur_loc == start_loc_id and locked_stops else cur_loc
+    ret_loc = cur_loc
     ret_dist = matrix.dist(ret_loc, settings.depot_id)
     ret_dur = matrix.dur(ret_loc, settings.depot_id)
     if ret_dist >= UNREACHABLE_SENTINEL or ret_dur >= UNREACHABLE_SENTINEL:
@@ -299,6 +430,12 @@ def _rider_anchor_for_rolling_horizon(
     if not route.stops or t_now < route.departure_s:
         # Rider has not departed depot yet (still at hub): can depart as early as max(shift_start, t_now)
         return settings.depot_id, max(settings.shift_start_s, t_now), max(settings.shift_start_s, t_now), 0, 0, 0, 0
+
+    if t_now >= route.return_arrival_s:
+        # A finished trip's return is already paid. Idle time at the hub is
+        # not active-route labour and must not be replayed as travel.
+        return (settings.depot_id, t_now, route.departure_s, route.total_distance_m,
+                route.total_wait_s, route.total_service_s, route.total_travel_s)
 
     if not locked_stops:
         # Departed hub, currently en_route toward old Stop 1 -> start dynamically from current pose!
@@ -379,6 +516,7 @@ def _scenario_cost_summary(
     contact_rs: float,
     transfer_cost_rs: float,
     penalty_unassigned_rs: float = 0.0,
+    retry_order_ids: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """Compute exact cost components for Scenario A/B/C without double counting."""
     dist_km = sum(r.total_distance_m for r in plan.routes) / 1000.0
@@ -388,14 +526,21 @@ def _scenario_cost_summary(
 
     pending_exp_fails = 0.0
     delayed_count = 0
+    unresolved_ids = {u.order_id for u in plan.unassigned}
+    seen: set[str] = set()
     for r in plan.routes:
         for st in r.stops:
             for oid in st.order_ids:
-                if oid in cancelled_ids:
+                if oid in cancelled_ids or oid in unresolved_ids or oid in seen:
                     continue
                 ost = order_states.get(oid)
-                if ost and ost.status in ("delivered", "failed"):
-                    if st.service_end_s > ost.promised_end_s:
+                if ost and ost.status == "pending" and not respects_rescheduled_window(ost, st):
+                    continue
+                if ost and ost.retry_not_before_s is not None and st.service_start_s < ost.retry_not_before_s:
+                    continue
+                seen.add(oid)
+                if ost and (ost.status == "delivered" or (ost.status == "failed" and oid not in retry_order_ids)):
+                    if ost.completed_at_s is not None and ost.completed_at_s > ost.promised_end_s:
                         delayed_count += 1
                     continue
                 pr = plan.parcel_risks.get(oid)
@@ -411,13 +556,15 @@ def _scenario_cost_summary(
     immediate_cost_rs = travel_rs + labour_rs + incurred_retry_rs + contact_rs + transfer_cost_rs
     projected_retry_rs = pending_retry_rs + penalty_unassigned_rs
     total_rs = immediate_cost_rs + projected_retry_rs
-    assigned_active = sum(
-        1
+    assigned_active = len({
+        oid
         for r in plan.routes
         for st in r.stops
         for oid in st.order_ids
-        if oid not in cancelled_ids
-    )
+        if oid not in cancelled_ids and oid not in unresolved_ids and (oid not in order_states or order_states[oid].retry_not_before_s is None
+            or st.service_start_s >= order_states[oid].retry_not_before_s)
+        and (oid not in order_states or order_states[oid].status != "pending" or respects_rescheduled_window(order_states[oid], st))
+    })
     return {
         "distance_km": round(dist_km, 2),
         "rider_min": round(paid_min, 1),
@@ -425,6 +572,7 @@ def _scenario_cost_summary(
         "labour_rs": round(labour_rs, 2),
         "expected_failures": round(pending_exp_fails + len(plan.unassigned), 2),
         "expected_retry_rs": round(retry_rs, 2),
+        "incurred_retry_rs": round(incurred_retry_rs, 2),
         "immediate_cost_rs": round(immediate_cost_rs, 2),
         "projected_retry_rs": round(projected_retry_rs, 2),
         "pending_risk_retry_rs": round(pending_retry_rs, 2),
@@ -437,6 +585,54 @@ def _scenario_cost_summary(
         "assigned_orders": assigned_active,
         "cost_per_order_rs": round(total_rs / max(1, assigned_active), 2),
     }
+
+
+def _complete_unassigned_records(
+    state: SimulationState, routes: list[RiderRoute], existing: list[UnassignedRecord],
+    retry_order: Order | None = None,
+) -> list[UnassignedRecord]:
+    outstanding = {oid for oid, ost in state.order_states.items()
+                   if ost.status in ("pending", "unassigned")}
+    if retry_order is not None:
+        outstanding.add(retry_order.order_id)
+    covered = {oid for r in routes if state.rider_states[r.rider_id].available
+               for st in r.stops for oid in st.order_ids
+               if oid in outstanding and respects_rescheduled_window(state.order_states[oid], st)
+               and (state.order_states[oid].retry_not_before_s is None
+                    or st.service_start_s >= state.order_states[oid].retry_not_before_s)}
+    records = {u.order_id: u for u in existing if u.order_id in outstanding - covered}
+    for o in state.orders:
+        if o.order_id in outstanding - covered and o.order_id not in records:
+            records[o.order_id] = UnassignedRecord(
+                o.order_id, o.entrance_id, "no_scheduled_delivery",
+                "Outstanding parcel has no valid delivery visit in this scenario.")
+    return list(records.values())
+
+
+def capture_pre_disruption_cost(state: SimulationState) -> dict[str, Any]:
+    """Freeze the true pre-event cost, including earlier failures and unresolved work."""
+    plan = copy.deepcopy(state.active_plan)
+    unresolved = unresolved_live_order_ids(state)
+    plan.unassigned = [UnassignedRecord(o.order_id, o.entrance_id,
+                       "no_scheduled_delivery", "No valid current delivery visit.")
+                       for o in state.orders if o.order_id in unresolved]
+    for r in plan.routes:
+        rs = state.rider_states[r.rider_id]
+        if not rs.available:
+            r.total_distance_m = rs.incurred_distance_m
+            r.total_paid_s = rs.incurred_paid_s
+        else:
+            r.total_distance_m = max(r.total_distance_m, rs.incurred_distance_m)
+            r.total_paid_s = max(r.total_paid_s, rs.incurred_paid_s)
+    # Use the live probability (the active plan may predate a customer update).
+    plan.parcel_risks = {}
+    return _scenario_cost_summary(
+        plan, state.settings, state.order_states,
+        cancelled_ids={oid for oid, ost in state.order_states.items() if ost.status == "cancelled"},
+        incurred_retry_rs=state.incurred_retry_rs, contact_rs=state.incurred_contact_rs,
+        transfer_cost_rs=sum(rs.transfer_cost_rs for rs in state.rider_states.values()),
+        penalty_unassigned_rs=len(unresolved) * state.settings.retry_cost_rs,
+    )
 
 
 def compute_service_recovery_metrics(
@@ -456,8 +652,8 @@ def compute_service_recovery_metrics(
     addl_recovery_spend = round(imm_c - imm_b, 2)
     cost_per_rescued = round(addl_recovery_spend / rescued, 2) if rescued > 0 else None
 
-    fut_b = round(float(sum_b.get("pending_risk_retry_rs", 0.0)) + unassigned_b * unresolved_future_cost_rs, 2)
-    fut_c = round(float(sum_c.get("pending_risk_retry_rs", 0.0)) + unassigned_c * unresolved_future_cost_rs, 2)
+    fut_b = round(float(sum_b.get("pending_risk_retry_rs", 0.0)) + round(unassigned_b * unresolved_future_cost_rs, 2), 2)
+    fut_c = round(float(sum_c.get("pending_risk_retry_rs", 0.0)) + round(unassigned_c * unresolved_future_cost_rs, 2), 2)
     addl_handover = round(float(sum_c.get("transfer_cost_rs", 0.0)) - float(sum_b.get("transfer_cost_rs", 0.0)), 2)
 
     lower_cov_b = int(sum_b.get("assigned_orders", 0)) < int(sum_c.get("assigned_orders", 0))
@@ -487,24 +683,44 @@ def compute_service_recovery_metrics(
     }
 
 
+def _recovery_reason(sum_b: dict[str, Any], sum_c: dict[str, Any], net: float) -> str:
+    rescued = sum_b["unassigned_orders"] - sum_c["unassigned_orders"]
+    cost = (f"estimated cost reduction of INR {net:.2f}" if net >= 0
+            else f"estimated additional cost of INR {-net:.2f}")
+    if rescued > 0:
+        return f"Recovery schedules {rescued} more parcel(s), with {cost} versus fallback."
+    if rescued < 0:
+        return f"Recovery schedules {-rescued} fewer parcel(s); {cost} is not comparable savings."
+    return f"Same unassigned parcel count; {cost} versus fallback."
+
+
 def recalculate_proposal_service_recovery(
     proposal: dict[str, Any],
     unresolved_future_cost_rs: float,
 ) -> dict[str, Any]:
     """Recalculate service recovery & scenario projected totals for an adjustable unresolved parcel cost."""
-    sum_a = proposal["scenario_a"]
+    if not math.isfinite(unresolved_future_cost_rs) or unresolved_future_cost_rs < 0:
+        raise ValueError("Unresolved future cost must be finite and non-negative.")
+    sum_a = dict(proposal["scenario_a"])
     sum_b = dict(proposal["scenario_b"])
     sum_c = dict(proposal["scenario_c"])
     orig_out = int(proposal.get("service_recovery", {}).get("original_outstanding_orders", sum_c.get("assigned_orders", 0)))
 
-    sr = compute_service_recovery_metrics(sum_b, sum_c, orig_out, unresolved_future_cost_rs)
-    sum_b["unresolved_penalty_rs"] = round(sr["unassigned_before_recovery"] * unresolved_future_cost_rs, 2)
-    sum_b["projected_retry_rs"] = sr["estimated_future_retry_expenditure_b_rs"]
-    sum_b["total_cost_rs"] = sr["projected_total_with_future_b_rs"]
+    # Reprice all three scenarios using the same hypothetical assumption;
+    # pre-event incurred costs and parcel counts remain frozen.
+    for key, scenario in (("scenario_a", sum_a), ("scenario_b", sum_b), ("scenario_c", sum_c)):
+        old = proposal[key]
+        incurred = old.get("incurred_retry_rs", old["expected_retry_rs"] - old["projected_retry_rs"])
+        penalty = scenario["unassigned_orders"] * unresolved_future_cost_rs
+        if not math.isfinite(penalty):
+            raise ValueError("Unresolved future cost is too large.")
+        scenario["unresolved_penalty_rs"] = round(penalty, 2)
+        scenario["projected_retry_rs"] = round(scenario["pending_risk_retry_rs"] + scenario["unresolved_penalty_rs"], 2)
+        scenario["expected_retry_rs"] = round(incurred + scenario["projected_retry_rs"], 2)
+        scenario["total_cost_rs"] = round(scenario["immediate_cost_rs"] + scenario["projected_retry_rs"], 2)
+        scenario["cost_per_order_rs"] = round(scenario["total_cost_rs"] / max(1, scenario["assigned_orders"]), 2)
 
-    sum_c["unresolved_penalty_rs"] = round(sr["remaining_unassigned_orders"] * unresolved_future_cost_rs, 2)
-    sum_c["projected_retry_rs"] = sr["estimated_future_retry_expenditure_c_rs"]
-    sum_c["total_cost_rs"] = sr["projected_total_with_future_c_rs"]
+    sr = compute_service_recovery_metrics(sum_b, sum_c, orig_out, unresolved_future_cost_rs)
 
     ca = dict(proposal["cost_analysis"])
     ca["disruption_impact_rs"] = round(sum_b["total_cost_rs"] - sum_a["total_cost_rs"], 2)
@@ -512,10 +728,21 @@ def recalculate_proposal_service_recovery(
     ca["residual_disruption_cost_rs"] = round(sum_c["total_cost_rs"] - sum_a["total_cost_rs"], 2)
 
     updated = dict(proposal)
+    updated["scenario_a"] = sum_a
     updated["scenario_b"] = sum_b
     updated["scenario_c"] = sum_c
     updated["cost_analysis"] = ca
     updated["service_recovery"] = sr
+    explanation = dict(proposal.get("explanation", {}))
+    if explanation:
+        explanation["net_expected_benefit_rs"] = ca["estimated_loss_avoided_rs"]
+        explanation["expected_retry_cost_avoided_rs"] = round(sum_b["expected_retry_rs"] - sum_c["expected_retry_rs"], 2)
+        explanation["additional_operating_cost_rs"] = round(sum_c["immediate_cost_rs"] - sum_a["immediate_cost_rs"], 2)
+        explanation["recommended"] = (sum_c["unassigned_orders"] < sum_b["unassigned_orders"]
+            or (sum_c["unassigned_orders"] == sum_b["unassigned_orders"]
+                and not ca.get("coverage_differs", False) and ca["estimated_loss_avoided_rs"] >= -0.01))
+        explanation["reason"] = _recovery_reason(sum_b, sum_c, ca["estimated_loss_avoided_rs"])
+        updated["explanation"] = explanation
     return updated
 
 
@@ -526,6 +753,8 @@ def evaluate_disruption_and_propose(
     affected_target: str,
     new_order: Order | None = None,
     urgent_only: bool = False,
+    retry_order: Order | None = None,
+    pre_disruption_cost: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Build Scenario B (unoptimised disruption + fallback) & Scenario C (rolling-horizon optimised plan).
 
@@ -535,22 +764,21 @@ def evaluate_disruption_and_propose(
     t_now = state.sim_time_s
     settings = state.settings
     order_map = {o.order_id: o for o in state.orders}
+    hub_orders = {oid: order_map[oid] for oid, ost in state.order_states.items()
+                  if oid in order_map and ost.status == "unassigned" and ost.awaiting_hub_pickup}
+    if new_order is not None:
+        hub_orders.setdefault(new_order.order_id, new_order)
+    hub_riders = {rid for rid in state.rider_states if rider_can_load_at_hub(state, rid)}
+    for oid, ost in state.order_states.items():
+        if oid in order_map and ost.retry_not_before_s is not None:
+            order_map[oid] = replace(order_map[oid], window_start_s=max(order_map[oid].window_start_s, ost.retry_not_before_s))
     cancelled_ids = {oid for oid, ost in state.order_states.items() if ost.status == "cancelled"}
     precomputed_risks = rb.precompute_slot_scores(list(order_map.values()))
 
     # Capture Scenario A (pre-disruption baseline at current scenario settings)
     plan_a = copy.deepcopy(state.pre_disruption_plan)
-    _score_plan_risks(plan_a, order_map, rb, precomputed_risks)
     prev_transfer_rs = sum(rs.transfer_cost_rs for rs in state.rider_states.values())
-    sum_a = _scenario_cost_summary(
-        plan_a,
-        settings,
-        state.order_states,
-        cancelled_ids=cancelled_ids,
-        incurred_retry_rs=state.incurred_retry_rs,
-        contact_rs=state.incurred_contact_rs,
-        transfer_cost_rs=prev_transfer_rs,
-    )
+    sum_a = pre_disruption_cost if pre_disruption_cost is not None else capture_pre_disruption_cost(state)
 
     # Augment effective matrix with all rider CUR_* pose nodes & handover nodes & new urgent order
     virtual_nodes: list[tuple[str, float, float]] = []
@@ -558,21 +786,26 @@ def evaluate_disruption_and_propose(
         virtual_nodes.append((f"CUR_{rid}", rs.lat, rs.lon))
         if not rs.available and rs.breakdown_lat is not None and rs.breakdown_lon is not None:
             virtual_nodes.append((f"HANDOVER_{rid}", rs.breakdown_lat, rs.breakdown_lon))
-    if new_order is not None:
-        virtual_nodes.append((new_order.entrance_id, new_order.lat, new_order.lon))
+    for order in hub_orders.values():
+        virtual_nodes.append((order.entrance_id, order.lat, order.lon))
 
-    aug_matrix = _extend_matrix_with_virtual_nodes(state.effective_matrix, virtual_nodes, settings)
+    aug_matrix = _extend_matrix_with_virtual_nodes(
+        state.effective_matrix, virtual_nodes, settings,
+        traffic_multipliers=state.traffic_multipliers,
+    )
 
     # ------------------------------------------------------------------
     # SCENARIO B: Disrupted plan WITHOUT corrective optimisation + fallback policy
     # ------------------------------------------------------------------
     b_routes: list[RiderRoute] = []
     b_unassigned: list[UnassignedRecord] = []
-    b_penalty_retry_rs = 0.0
 
     for route in state.active_plan.routes:
         rs = state.rider_states[route.rider_id]
-        locked_stops, open_oids = _split_locked_and_open_stops(route, t_now, state.order_states)
+        locked_stops, open_oids = (
+            _split_locked_and_open_stops(route, t_now, state.order_states)
+            if rs.available else _offline_rider_stops_and_parcels(state, route, order_map)
+        )
 
         if not rs.available:
             # Fallback policy for unavailable/broken-down rider: uncompleted parcels are stranded -> full retry charge
@@ -586,7 +819,6 @@ def evaluate_disruption_and_propose(
                         detail=f"Rider {route.rider_id} unavailable; unoptimised fallback drops pending delivery.",
                     )
                 )
-                b_penalty_retry_rs += settings.retry_cost_rs
             # Keep only locked stops in Scenario B route record
             b_routes.append(
                 RiderRoute(
@@ -601,7 +833,7 @@ def evaluate_disruption_and_propose(
                     total_wait_s=0,
                     total_service_s=sum(st.service_end_s - st.service_start_s for st in locked_stops),
                     total_paid_s=rs.incurred_paid_s,
-                    peak_load_g=sum(st.visit_weight_g for st in locked_stops),
+                    peak_load_g=sum(order_map[oid].weight_g for oid in physical_parcel_ids(state, route.rider_id) if oid in order_map),
                     is_feasible=False,
                     violations=[f"Rider {route.rider_id} broken down at {seconds_to_ist(rs.breakdown_at_s or t_now)}."],
                 )
@@ -610,8 +842,10 @@ def evaluate_disruption_and_propose(
 
         # Replay existing remaining stops unchanged against effective_matrix & new customer windows
         open_visits: list[VisitGroup] = []
-        for st in route.stops[len(locked_stops) :]:
-            rem_oids = tuple(oid for oid in st.order_ids if oid in order_map and oid not in cancelled_ids and state.order_states[oid].status == "pending")
+        for st in route.stops:
+            if st in locked_stops:
+                continue
+            rem_oids = tuple(oid for oid in st.order_ids if oid in order_map and oid in open_oids and oid not in cancelled_ids and state.order_states[oid].status == "pending")
             if not rem_oids:
                 continue
             rem_orders = [order_map[oid] for oid in rem_oids]
@@ -635,8 +869,9 @@ def evaluate_disruption_and_propose(
         anchor_loc, anchor_t, dep_s, inc_d, inc_w, inc_s, inc_tr = _rider_anchor_for_rolling_horizon(
             route, locked_stops, rs, t_now, settings
         )
-        locked_w = sum(st.visit_weight_g for st in locked_stops)
-        ballast_w = sum(order_map[oid].weight_g for oid in rs.carried_cancelled_order_ids if oid in order_map)
+        ballast_w, locked_w = _reserved_load_for_replan(
+            state, route.rider_id, locked_stops, open_visits, order_map
+        )
         rep_r, _ = _replay_suffix_for_rider(
             route.rider_id,
             locked_stops,
@@ -655,16 +890,30 @@ def evaluate_disruption_and_propose(
         )
         b_routes.append(rep_r)
 
-    if new_order is not None:
+    for order in hub_orders.values():
         b_unassigned.append(
             UnassignedRecord(
-                order_id=new_order.order_id,
-                entrance_id=new_order.entrance_id,
+                order_id=order.order_id,
+                entrance_id=order.entrance_id,
                 reason_code="urgent_order_unassigned_static",
                 detail="Urgent order cannot be served without dynamic insertion.",
             )
         )
-        b_penalty_retry_rs += settings.retry_cost_rs
+
+    if retry_order is not None:
+        b_unassigned.append(UnassignedRecord(retry_order.order_id, retry_order.entrance_id,
+            "retry_requires_replan", "Failed handover requires a newly scheduled retry visit."))
+
+    for oid, ost in state.order_states.items():
+        if ost.status != "pending" or ost.rescheduled_start_s is None or any(u.order_id == oid for u in b_unassigned):
+            continue
+        if not any(oid in st.order_ids and respects_rescheduled_window(ost, st)
+                   for route in b_routes if state.rider_states[route.rider_id].available for st in route.stops):
+            b_unassigned.append(UnassignedRecord(oid, order_map[oid].entrance_id,
+                "availability_requires_replan", "Updated customer availability requires a feasible new visit."))
+    
+    b_unassigned = _complete_unassigned_records(state, b_routes, b_unassigned, retry_order)
+    b_penalty_retry_rs = len(b_unassigned) * settings.retry_cost_rs
 
     plan_b = PlanResult(
         plan_name="Scenario B (Unoptimised Disruption)",
@@ -695,20 +944,17 @@ def evaluate_disruption_and_propose(
     # Identify open orders + physical handover locations if originating from a broken-down or already-departed rider
     locked_by_rider: dict[str, list[RouteStop]] = {}
     anchor_by_rider: dict[str, tuple[str, int, int, int, int, int, int]] = {}
-    ballast_by_rider: dict[str, int] = {}
-    locked_w_by_rider: dict[str, int] = {}
     pool_orders: list[Order] = []
     origin_rider_of: dict[str, str | None] = {}
     handover_req: dict[str, tuple[str, float, float]] = {}
 
     for route in state.active_plan.routes:
         rs = state.rider_states[route.rider_id]
-        locked_stops, open_oids = _split_locked_and_open_stops(route, t_now, state.order_states)
-        locked_by_rider[route.rider_id] = locked_stops
-        locked_w_by_rider[route.rider_id] = sum(st.visit_weight_g for st in locked_stops)
-        ballast_by_rider[route.rider_id] = sum(
-            order_map[oid].weight_g for oid in rs.carried_cancelled_order_ids if oid in order_map
+        locked_stops, open_oids = (
+            _split_locked_and_open_stops(route, t_now, state.order_states)
+            if rs.available else _offline_rider_stops_and_parcels(state, route, order_map)
         )
+        locked_by_rider[route.rider_id] = locked_stops
         anchor_by_rider[route.rider_id] = _rider_anchor_for_rolling_horizon(
             route, locked_stops, rs, t_now, settings
         )
@@ -727,9 +973,13 @@ def evaluate_disruption_and_propose(
                 # Active rider already out on road: cross-rider transfer requires physical handover
                 pass
 
-    if new_order is not None:
-        pool_orders.append(new_order)
-        origin_rider_of[new_order.order_id] = None
+    for order in hub_orders.values():
+        pool_orders.append(order)
+        origin_rider_of[order.order_id] = None
+
+    if retry_order is not None:
+        pool_orders.append(retry_order)
+        origin_rider_of[retry_order.order_id] = state.order_states[retry_order.order_id].assigned_rider
 
     # Build consolidated compatible visits over open orders, splitting groups if needed
     pool_map = {o.order_id: o for o in pool_orders}
@@ -739,6 +989,11 @@ def evaluate_disruption_and_propose(
     active_rids = [r.rider_id for r in state.active_plan.routes if state.rider_states[r.rider_id].available]
     suffix_by_rider: dict[str, list[VisitGroup]] = {rid: [] for rid in active_rids}
     c_unassigned: list[UnassignedRecord] = []
+
+    def _reserved_for(rid: str, visits: list[VisitGroup]) -> tuple[int, int]:
+        outgoing = {oid for other, assigned in suffix_by_rider.items() if other != rid
+                    for visit in assigned for oid in visit.order_ids}
+        return _reserved_load_for_replan(state, rid, locked_by_rider[rid], visits, order_map, outgoing)
 
     def _effective_handovers_for(rid: str, visits_for_r: list[VisitGroup]) -> dict[str, tuple[str, float, float]]:
         req: dict[str, tuple[str, float, float]] = {}
@@ -762,6 +1017,11 @@ def evaluate_disruption_and_propose(
         best_choice: tuple[float, str, list[VisitGroup]] | None = None
         cand_rids = sorted(active_rids, key=lambda x: (0 if x == preferred_rid else 1, x))
         for rid in cand_rids:
+            if any(oid in hub_orders for oid in v.order_ids) and rid not in hub_riders:
+                continue
+            # A failed parcel is still physically carried by its original rider.
+            if retry_order is not None and retry_order.order_id in v.order_ids and rid != origin_rider_of[retry_order.order_id]:
+                continue
             anchor_loc, anchor_t, dep_s, inc_d, inc_w, inc_s, inc_tr = anchor_by_rider[rid]
             cur_list = suffix_by_rider[rid]
             cur_route, cur_tc = _replay_suffix_for_rider(
@@ -775,8 +1035,7 @@ def evaluate_disruption_and_propose(
                 inc_s,
                 inc_tr,
                 dep_s,
-                ballast_by_rider[rid],
-                locked_w_by_rider[rid],
+                *_reserved_for(rid, cur_list),
                 aug_matrix,
                 settings,
                 _effective_handovers_for(rid, cur_list),
@@ -798,8 +1057,7 @@ def evaluate_disruption_and_propose(
                     inc_s,
                     inc_tr,
                     dep_s,
-                    ballast_by_rider[rid],
-                    locked_w_by_rider[rid],
+                    *_reserved_for(rid, cand_list),
                     aug_matrix,
                     settings,
                     _effective_handovers_for(rid, cand_list),
@@ -875,6 +1133,10 @@ def evaluate_disruption_and_propose(
                 )
 
     # Assemble Scenario C routes + compute transfer fees
+    if not hub_riders:
+        c_unassigned = [replace(u, reason_code="urgent_awaiting_hub_pickup",
+            detail="Urgent parcel remains at the hub; no available rider is there to load it.")
+            if u.order_id in hub_orders else u for u in c_unassigned]
     c_routes: list[RiderRoute] = []
     c_transfer_total = prev_transfer_rs
     c_new_transfers: dict[str, float] = {}
@@ -899,8 +1161,7 @@ def evaluate_disruption_and_propose(
             inc_s,
             inc_tr,
             dep_s,
-            ballast_by_rider[rid],
-            locked_w_by_rider[rid],
+            *_reserved_for(rid, suffix_by_rider[rid]),
             aug_matrix,
             settings,
             _effective_handovers_for(rid, suffix_by_rider[rid]),
@@ -909,6 +1170,8 @@ def evaluate_disruption_and_propose(
         c_new_transfers[rid] = tc_c
         c_transfer_total += tc_c
         c_visits_all.extend(suffix_by_rider[rid])
+
+    c_unassigned = _complete_unassigned_records(state, c_routes, c_unassigned, retry_order)
 
     plan_c = PlanResult(
         plan_name="Scenario C (Dynamically Optimised)",
@@ -936,6 +1199,7 @@ def evaluate_disruption_and_propose(
         contact_rs=state.incurred_contact_rs,
         transfer_cost_rs=c_transfer_total,
         penalty_unassigned_rs=c_penalty_retry_rs,
+        retry_order_ids=frozenset([retry_order.order_id]) if retry_order is not None else frozenset(),
     )
 
     # Step 6 Cost Reconciliation Equations
@@ -943,13 +1207,13 @@ def evaluate_disruption_and_propose(
     estimated_loss_avoided_rs = round(sum_b["total_cost_rs"] - sum_c["total_cost_rs"], 2)
     residual_disruption_cost_rs = round(sum_c["total_cost_rs"] - sum_a["total_cost_rs"], 2)
 
-    coverage_differs = (sum_b["unassigned_orders"] != sum_c["unassigned_orders"]) or (
+    coverage_differs = ({u.order_id for u in b_unassigned} != {u.order_id for u in c_unassigned}) or (
         sum_b["assigned_orders"] != sum_c["assigned_orders"]
     )
     service_recovery = compute_service_recovery_metrics(
         sum_b,
         sum_c,
-        original_outstanding_orders=len(pool_orders),
+        original_outstanding_orders=sum(ost.status in ('pending', 'unassigned') for ost in state.order_states.values()) + int(retry_order is not None),
         unresolved_future_cost_rs=settings.retry_cost_rs,
     )
     suppression_reason = ""
@@ -977,6 +1241,8 @@ def evaluate_disruption_and_propose(
     for r in plan_b.routes:
         for st in r.stops:
             for oid in st.order_ids:
+                if not respects_rescheduled_window(state.order_states.get(oid), st):
+                    continue
                 pr = plan_b.parcel_risks.get(oid)
                 b_map[oid] = (r.rider_id, seconds_to_ist(st.service_start_s), pr.failure_prob if pr else 0.0)
 
@@ -984,6 +1250,8 @@ def evaluate_disruption_and_propose(
     for r in plan_c.routes:
         for st in r.stops:
             for oid in st.order_ids:
+                if not respects_rescheduled_window(state.order_states.get(oid), st):
+                    continue
                 pr = plan_c.parcel_risks.get(oid)
                 c_map[oid] = (r.rider_id, seconds_to_ist(st.service_start_s), pr.failure_prob if pr else 0.0)
 
@@ -1008,19 +1276,13 @@ def evaluate_disruption_and_propose(
     ]
 
     extra_dist_km = round(sum_c["distance_km"] - sum_a["distance_km"], 2)
-    extra_op_cost = round(sum_c["total_cost_rs"] - sum_a["total_cost_rs"], 2)
+    extra_op_cost = round(sum_c["immediate_cost_rs"] - sum_a["immediate_cost_rs"], 2)
     retry_avoided_rs = round(sum_b["expected_retry_rs"] - sum_c["expected_retry_rs"], 2)
     net_benefit_rs = estimated_loss_avoided_rs
-    accept_recommended = (len(c_unassigned) <= len(b_unassigned)) and (
-        estimated_loss_avoided_rs >= -0.01 or len(reassigned_orders) > 0
+    accept_recommended = len(c_unassigned) < len(b_unassigned) or (
+        len(c_unassigned) == len(b_unassigned) and not coverage_differs and estimated_loss_avoided_rs >= -0.01
     )
-
-    reason_text = (
-        f"Accepted rolling-horizon optimisation: avoids ₹{estimated_loss_avoided_rs:.2f} vs unoptimised fallback "
-        f"({len(reassigned_orders)} stop assignment/ETA updates, {sum_c['unassigned_orders']} unassigned)."
-        if accept_recommended
-        else f"Rejected/exception: {operational_exception['recommended_action'] if operational_exception else 'No lower-cost feasible move found.'}"
-    )
+    reason_text = _recovery_reason(sum_b, sum_c, estimated_loss_avoided_rs)
 
     explanation = {
         "decision_id": f"DEC_{uuid.uuid4().hex[:8].upper()}",
@@ -1053,7 +1315,10 @@ def evaluate_disruption_and_propose(
     proposal = {
         "proposal_id": proposal_id,
         "status": "pending",
+        "retry_order_ids": [retry_order.order_id] if retry_order is not None else [],
         "created_at_ist": seconds_to_ist(t_now),
+        "created_at_s": t_now,
+        "created_disruption_count": state.disruption_count,
         "trigger_event": trigger_event,
         "affected_target": affected_target,
         "scenario_a": sum_a,
@@ -1075,7 +1340,11 @@ def evaluate_disruption_and_propose(
         "explanation": explanation,
         "proposed_plan_serialized": _plan_to_dict(plan_c),
         "rider_transfer_costs": c_new_transfers,
-        "handover_orders": list(handover_req.keys()),
+        "handover_orders": sorted({
+            oid
+            for rid in active_rids
+            for oid in _effective_handovers_for(rid, suffix_by_rider[rid])
+        }),
     }
 
     append_timeline_event(

@@ -58,6 +58,10 @@ export class ApiError extends Error {
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
+  const callerSignal = init?.signal;
+  const abortFromCaller = () => controller.abort();
+  if (callerSignal?.aborted) abortFromCaller();
+  else callerSignal?.addEventListener("abort", abortFromCaller, { once: true });
   const timeout = setTimeout(() => controller.abort(), path === "/api/v1/health" ? 90_000 : 30_000);
   const sessionId = getDemoSessionId();
   try {
@@ -89,7 +93,7 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
     }
     return await res.json() as T;
   } catch (error) {
-    if (error instanceof ApiError) throw error;
+    if (error instanceof ApiError || callerSignal?.aborted) throw error;
     if (path !== "/api/v1/health" && typeof window !== "undefined" && Date.now() - lastUnavailableSignal > 60_000) {
       lastUnavailableSignal = Date.now();
       window.dispatchEvent(new Event("raahi-api-unavailable"));
@@ -105,6 +109,7 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
     );
   } finally {
     clearTimeout(timeout);
+    callerSignal?.removeEventListener("abort", abortFromCaller);
   }
 }
 
@@ -211,7 +216,7 @@ export const api = {
     const session = getDemoSessionId();
     return `${API_BASE}/api/v1/sim/stream?interval_ms=${intervalMs}${session ? `&session_id=${session}` : ""}`;
   },
-  simState: () => fetchJson<SimulationStateResponse>("/api/v1/sim/state"),
+  simState: (signal?: AbortSignal) => fetchJson<SimulationStateResponse>("/api/v1/sim/state", { signal }),
   simControl: (payload: {
     action: "start" | "pause" | "resume" | "reset" | "next_event" | "set_speed" | "tick";
     speed?: 1 | 2 | 5 | 10 | 60;
@@ -262,8 +267,8 @@ export const api = {
     fetchJson<{
       tokens: Array<{ order_id: string; entrance_id: string; token: string; status: string }>;
     }>("/api/v1/customer/tokens"),
-  customerTrack: (token: string) =>
-    fetchJson<CustomerPortalView>(`/api/v1/customer/track/${encodeURIComponent(token)}`),
+  customerTrack: (token: string, signal?: AbortSignal) =>
+    fetchJson<CustomerPortalView>(`/api/v1/customer/track/${encodeURIComponent(token)}`, { signal }),
   customerAction: (
     token: string,
     payload: {

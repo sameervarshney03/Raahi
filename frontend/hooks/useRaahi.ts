@@ -2,6 +2,8 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { isSimulationSnapshot, newestSimulationSnapshot, simulationPollInterval } from "@/lib/simSnapshot";
+import type { SimulationStateResponse } from "@/types/raahi";
 
 export function useInvalidateAllRaahi() {
   const qc = useQueryClient();
@@ -105,25 +107,31 @@ export function useSimState(pollWhenRunning = true) {
   const ready = useApiReady();
   return useQuery({
     queryKey: ["simState"],
-    queryFn: api.simState,
+    queryFn: async ({ signal }) => {
+      const snapshot = await api.simState(signal);
+      if (!isSimulationSnapshot(snapshot)) throw new Error("Invalid simulation snapshot.");
+      return snapshot;
+    },
     retry: 1,
     enabled: ready,
-    refetchInterval: (q) => {
-      if (!pollWhenRunning) return false;
-      const st = q.state.data?.status;
-      return st === "running" ? 1_500 : false;
-    },
+    structuralSharing: (oldData, newData) => newestSimulationSnapshot(
+      oldData as SimulationStateResponse | undefined,
+      newData as SimulationStateResponse
+    ),
+    refetchInterval: (q) => simulationPollInterval(q.state.data?.status, !pollWhenRunning),
   });
 }
 
-export function useCustomerTokens() {
+export function useCustomerTokens(live = false) {
   const ready = useApiReady();
-  return useQuery({ queryKey: ["customerTokens"], queryFn: api.customerTokens, retry: 1, enabled: ready });
+  return useQuery({ queryKey: ["customerTokens"], queryFn: api.customerTokens, retry: 1,
+    enabled: ready, refetchInterval: live ? 3_000 : false });
 }
 
-export function useDemoMode() {
+export function useDemoMode(live = false) {
   const ready = useApiReady();
-  return useQuery({ queryKey: ["demoMode"], queryFn: api.demoModeState, retry: 1, enabled: ready });
+  return useQuery({ queryKey: ["demoMode"], queryFn: api.demoModeState, retry: 1,
+    enabled: ready, refetchInterval: live ? 3_000 : false });
 }
 
 export function useBusinessRoi() {
