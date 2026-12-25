@@ -653,6 +653,7 @@ export interface SimulationStateResponse {
 
 export interface CustomerPortalView {
   snapshot_revision?: string;
+  dataset_kind: "synthetic" | "custom";
   token: string;
   order_id: string;
   customer_alias: string;

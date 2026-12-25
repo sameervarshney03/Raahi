@@ -14,7 +14,7 @@ services:
       - key: RAAHI_PUBLIC_DEMO
         value: "1"
       - key: RAAHI_ALLOW_CSV_UPLOADS
-        value: "1"
+        value: "0"
       - key: RAAHI_SESSION_TTL_SECONDS
         value: "1800"
       - key: RAAHI_ALLOWED_OSRM_URLS

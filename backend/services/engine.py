@@ -1142,6 +1142,9 @@ class RaahiService:
                 self._persist_sim(state)
             rb, _ = self.get_risk_bundle(state.settings.failure_prevalence_target, state.settings.review_threshold)
             view = build_customer_portal_view(token, self.storage, state, rb)
+            if view is not None:
+                source_label = self.storage.get_batch_source_label(state.batch_id)
+                view["dataset_kind"] = "custom" if source_label == "csv_upload" else "synthetic"
             return self._snapshot_sequencer.capture(view) if view is not None else None
 
     def submit_customer_portal_action(

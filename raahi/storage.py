@@ -219,6 +219,11 @@ class RaahiStorage:
             row = conn.execute("SELECT value FROM app_state WHERE key = 'active_batch_id'").fetchone()
             return str(row["value"]) if row else None
 
+    def get_batch_source_label(self, batch_id: str) -> str | None:
+        with self._tx() as conn:
+            row = conn.execute("SELECT source_label FROM batches WHERE batch_id = ?", (batch_id,)).fetchone()
+            return str(row["source_label"]) if row else None
+
     def load_batch(self, batch_id: str) -> tuple[dict[str, Any], list[Order], ScenarioSettings] | None:
         with self._tx() as conn:
             brow = conn.execute("SELECT * FROM batches WHERE batch_id = ?", (batch_id,)).fetchone()

@@ -172,6 +172,10 @@ def test_sample_csv_download_upload_optimisation_and_reset(tmp_path, monkeypatch
 
         sim = client.get("/api/v1/sim/state", headers=sess_headers).json()
         assert sum(len(st["order_ids"]) for st in sim["stop_markers"]) == 20
+        token = client.get("/api/v1/customer/tokens", headers=sess_headers).json()["tokens"][0]["token"]
+        tracking = client.get(f"/api/v1/customer/track/{token}", headers=sess_headers).json()
+        assert tracking["dataset_kind"] == "custom"
+        assert "Notifications are simulated" in tracking["simulated_notice"]
 
         # Export orders with formula protection check stays healthy
         exported = client.get("/api/v1/exports/orders?plan=D", headers=sess_headers)

@@ -71,17 +71,21 @@ export default function CustomerTrackPage({
     );
   }
 
-  if (!view || (isError && error instanceof ApiError && [403, 404, 410].includes(error.status))) {
+  const invalidLink = isError && error instanceof ApiError && [403, 404, 410].includes(error.status);
+  if (!view || invalidLink) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-        <Card className="max-w-md w-full border-red-200">
+        <Card className={`max-w-md w-full ${invalidLink ? "border-red-200" : "border-amber-200"}`}>
           <CardHeader>
-            <CardTitle className="text-red-800 flex items-center gap-2">
-              <AlertCircle className="h-4 w-4" /> Tracking Link Unavailable
+            <CardTitle className={`${invalidLink ? "text-red-800" : "text-amber-800"} flex items-center gap-2`}>
+              <AlertCircle className="h-4 w-4" /> {invalidLink ? "Tracking Link Unavailable" : "Tracking Temporarily Unavailable"}
             </CardTitle>
           </CardHeader>
-          <CardContent className="text-sm text-slate-600">
-            {(error as Error)?.message || "Invalid or expired tracking token. Only authorized single-order links are accessible."}
+          <CardContent className="text-sm text-slate-600 space-y-3">
+            <p>{invalidLink
+              ? (error as Error)?.message || "Invalid or expired tracking token."
+              : "We could not reach the delivery service. Your tracking link may still be valid; please retry shortly."}</p>
+            {!invalidLink && <Button size="sm" variant="outline" onClick={() => void refetch()}>Retry connection</Button>}
           </CardContent>
         </Card>
       </div>
@@ -106,13 +110,14 @@ export default function CustomerTrackPage({
               </div>
             </div>
           </div>
-          <Badge variant="teal">SYNTHETIC DEMO</Badge>
+          <Badge variant="teal">{view.dataset_kind === "custom" ? "CUSTOM DATA DEMO" : "SYNTHETIC DEMO"}</Badge>
         </div>
       </header>
 
       <main className="max-w-2xl mx-auto p-4 sm:p-6 space-y-4">
-        {isError && <div role="alert" className="text-xs text-amber-800 bg-amber-50 rounded p-2">
-          Live tracking updates interrupted; showing the last confirmed status.
+        {isError && <div role="alert" className="text-xs text-amber-800 bg-amber-50 rounded p-2 flex items-center justify-between gap-2">
+          <span>Live tracking updates interrupted; showing the last confirmed status.</span>
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>Retry connection</Button>
         </div>}
         {feedback && (
           <div

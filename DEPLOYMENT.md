@@ -28,7 +28,7 @@ The pinned [PyVRP 0.14.1](https://pypi.org/project/pyvrp/0.14.1/) and [scikit-le
 | `PORT` | Render | Supplied by Render | Dynamic listening port; do not set manually |
 | `RAAHI_DB_PATH` | Render | Set by Blueprint | `/tmp/raahi.sqlite3`; base path for the clean template and per-session ephemeral databases |
 | `RAAHI_PUBLIC_DEMO` | Render | Set by Blueprint | `1`; resets to synthetic data at startup, isolates browser sessions, limits costly requests |
-| `RAAHI_ALLOW_CSV_UPLOADS` | Render | Set by Blueprint | `1`; permits session-isolated validated CSV uploads in public demo mode (`0` or unset disables uploads when `RAAHI_PUBLIC_DEMO=1`) |
+| `RAAHI_ALLOW_CSV_UPLOADS` | Render | Set by Blueprint | `0`; disables public CSV uploads. Set `1` explicitly for a controlled session-isolated CSV demonstration, and do not upload private data. |
 | `RAAHI_SESSION_TTL_SECONDS` | Render | Set by Blueprint | `1800`; expires idle session SQLite files and per-session routing caches |
 | `RAAHI_ALLOWED_OSRM_URLS` | Render | Set by Blueprint | Exact comma-separated HTTPS OSRM origins approved in public mode; default `https://router.project-osrm.org` |
 | `RAAHI_CORS_ORIGINS` | Render | **Set in dashboard** | Comma-separated exact frontend origins; localhost ports 3000 are additionally allowed |

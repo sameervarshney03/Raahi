@@ -74,6 +74,17 @@ export default function LiveOperationsPage() {
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [selectedRider, setSelectedRider] = useState<string>("all");
   const [showDemoPanel, setShowDemoPanel] = useState<boolean>(false);
+  const previousSimId = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!sim?.sim_id) return;
+    if (previousSimId.current && previousSimId.current !== sim.sim_id) {
+      setBanner(null);
+      disruptionAttempt.current = null;
+      setSelectedRider("all");
+    }
+    previousSimId.current = sim.sim_id;
+  }, [sim?.sim_id]);
 
   // Disruption Form State
   const [disruptionType, setDisruptionType] = useState<DisruptionType>("rider_breakdown");
@@ -500,7 +511,7 @@ export default function LiveOperationsPage() {
           tone={sim?.active_disruptions.broken_riders.length ? "amber" : "default"}
         />
         <KpiCard
-          label="Failed Attempts"
+          label="Currently Failed"
           value={`${sim?.metrics.failed_deliveries ?? 0}`}
           sub={`Retry cost ₹${(sim?.metrics.incurred_retry_rs ?? 0).toFixed(0)}`}
           tone={(sim?.metrics.failed_deliveries ?? 0) > 0 ? "amber" : "default"}
