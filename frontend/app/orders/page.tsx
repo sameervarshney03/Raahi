@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { parseCsvPreviewRows } from "@/lib/csvPreview";
 import { useHealth, useInvalidateAllRaahi } from "@/hooks/useRaahi";
 import type { CsvValidationSummary, DataQualityReport, OrderItem } from "@/types/raahi";
 import {
@@ -41,53 +42,6 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function parseCsvPreviewRows(text: string): { headers: string[]; rows: string[][] } {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = "";
-  let inQuotes = false;
-  const clean = text.replace(/^\uFEFF/, "");
-
-  for (let i = 0; i < clean.length; i++) {
-    const ch = clean[i];
-    if (inQuotes) {
-      if (ch === '"' && clean[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        cell += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ",") {
-      row.push(cell.trim());
-      cell = "";
-    } else if (ch === "\r" || ch === "\n") {
-      if (ch === "\r" && clean[i + 1] === "\n") i++;
-      row.push(cell.trim());
-      cell = "";
-      if (row.some((v) => v.length > 0)) {
-        rows.push(row);
-      }
-      row = [];
-    } else {
-      cell += ch;
-    }
-  }
-  if (cell.length > 0 || row.length > 0) {
-    row.push(cell.trim());
-    if (row.some((v) => v.length > 0)) {
-      rows.push(row);
-    }
-  }
-  if (rows.length === 0) {
-    return { headers: [], rows: [] };
-  }
-  return { headers: rows[0], rows: rows.slice(1) };
 }
 
 export default function OrdersPage() {
@@ -170,12 +124,23 @@ export default function OrdersPage() {
       return;
     }
 
-    const text = await file.text();
-    const { headers, rows } = parseCsvPreviewRows(text);
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+    } catch {
+      setStagedCsv({
+        file, headers: [], previewRows: [], totalOrders: 0, clientWarning: null,
+        clientError: "File is not valid UTF-8 CSV text. Export it as UTF-8 and select it again.",
+      });
+      return;
+    }
+    const { headers, rows, error: previewError } = parseCsvPreviewRows(text);
     let clientError: string | null = null;
     let clientWarning: string | null = null;
 
-    if (headers.length === 0 || rows.length === 0) {
+    if (previewError) {
+      clientError = previewError;
+    } else if (headers.length === 0 || rows.length === 0) {
       clientError = "CSV has no data rows. At least 1 valid delivery order row is required.";
     } else if (rows.length > MAX_CSV_ORDERS) {
       clientError = `Found ${rows.length} rows, exceeding the maximum ${MAX_CSV_ORDERS} orders per upload.`;
