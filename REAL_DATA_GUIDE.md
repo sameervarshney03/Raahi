@@ -14,7 +14,7 @@ Downloadable templates and a 20-order synthetic Bengaluru test file are located 
 ## 1. Daily Dispatch Orders (`orders_template.csv`)
 
 ### Required Fields & Validation Rules
-Use one unique, non-empty header name per column and exactly one cell per header in every row. Only the template columns are supported; unknown columns (including volume, priority, rider assignment, and raw address fields) are rejected rather than silently ignored. Keep a trailing comma for a blank optional `preferred_slot`; missing cells and extra cells are rejected with row-specific errors. Unbalanced CSV quotes return a file/row validation error without an unreliable record count. Dates must use the exact `YYYY-MM-DD` form.
+Use one unique, non-empty header name per column and exactly one cell per header in every row. Only the template columns are supported; unknown columns (including volume, priority, rider assignment, and raw address fields) are rejected rather than silently ignored. `delivery_status` may be omitted for older files; if present, every row must say `pending`. Keep a trailing comma for a blank `preferred_slot` or any other empty final column; missing cells and extra cells are rejected with row-specific errors. Unbalanced CSV quotes return a file/row validation error without an unreliable record count. Dates must use the exact `YYYY-MM-DD` form.
 
 | Field | Type | Validation Rules & Missing-Data Handling |
 |---|---|---|
@@ -30,6 +30,7 @@ Use one unique, non-empty header name per column and exactly one cell per header
 | `prior_attempts` | integer | Non-negative integer (`>= 0`) of historical customer attempts before planning date (set `0` for new/cold-start customers). |
 | `prior_failures` | integer | Non-negative integer satisfying `0 <= prior_failures <= prior_attempts`. |
 | `preferred_slot` | enum | `morning`, `afternoon`, `evening`, or `unknown` (missing preferences should map to `unknown`, never silently imputed as a match). |
+| `delivery_status` | optional enum | `pending` only when supplied. Completed, failed, cancelled and blank statuses are rejected because this endpoint creates a new dispatch plan; older files without the column remain supported. |
 
 ### Post-Upload Data Quality Report
 For parseable CSVs, `POST /api/v1/orders/upload` returns a validation summary with total, valid, invalid, duplicate-ID, and manual-correction record counts. A rejected batch may contain individually valid rows, but **no rows are imported** until the complete batch passes validation. File-wide header or mixed-date errors mark every row as needing correction. Invalid records are counted once even if a row has several errors; duplicate records are a subset of invalid records. The response also gives row-specific causes and remedies.
@@ -60,7 +61,7 @@ Used by `train_risk_model()` (`raahi/risk.py`) for first-attempt failure risk mo
 
 ## 3. Fleet & Riders (`riders_template.csv`)
 
-Optional fleet manifest template for onboarding real hub rosters (`rider_id`, shift bounds `HH:MM` IST, vehicle capacity `capacity_g`, `vehicle_category`, `payment_model` = `active_route | fixed_shift`, rates in INR, and assigned `depot_id`). Pseudonymise rider names (`R1`, `R2`, ...) before importing.
+Reference fleet manifest schema for preparing future roster integration (`rider_id`, shift bounds `HH:MM` IST, vehicle capacity `capacity_g`, `vehicle_category`, `payment_model` = `active_route | fixed_shift`, rates in INR, and assigned `depot_id`). The current order-upload endpoint does **not** import this file or apply individual rider shifts/capacities; planning uses scenario-level fleet settings. Pseudonymise rider names (`R1`, `R2`, ...) before preparing a manifest.
 
 ---
 

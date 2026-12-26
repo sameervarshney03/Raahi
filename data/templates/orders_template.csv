@@ -1,4 +1,4 @@
-order_id,date,entrance_id,lat,lon,weight_g,window_start,window_end,payment,address_type,address_complete,prior_attempts,prior_failures,preferred_slot
-ORD_ANON_001,2026-12-15,ENT_BLR_017,12.9121,77.6446,800,14:00,18:00,COD,home,1,4,2,evening
-ORD_ANON_002,2026-12-15,ENT_BLR_017,12.9121,77.6446,600,15:00,18:00,prepaid,home,1,2,0,afternoon
-ORD_ANON_003,2026-12-15,ENT_BLR_042,12.9278,77.6321,1200,09:30,13:30,prepaid,office,1,0,0,unknown
+order_id,date,entrance_id,lat,lon,weight_g,window_start,window_end,payment,address_type,address_complete,prior_attempts,prior_failures,preferred_slot,delivery_status
+ORD_ANON_001,2026-12-15,ENT_BLR_017,12.9121,77.6446,800,14:00,18:00,COD,home,1,4,2,evening,pending
+ORD_ANON_002,2026-12-15,ENT_BLR_017,12.9121,77.6446,600,15:00,18:00,prepaid,home,1,2,0,afternoon,pending
+ORD_ANON_003,2026-12-15,ENT_BLR_042,12.9278,77.6321,1200,09:30,13:30,prepaid,office,1,0,0,unknown,pending

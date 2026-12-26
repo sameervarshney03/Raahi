@@ -480,7 +480,7 @@ export default function OrdersPage() {
 
       {/* Real-World Dataset Schema Templates Strip */}
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 bg-white border border-slate-200 rounded-md px-3 py-2">
-        <span className="font-medium text-slate-800">Anonymised Real-Data Templates:</span>
+        <span className="font-medium text-slate-800">Data Templates (only orders CSV import is available):</span>
         {(
           [
             ["orders", "orders_template.csv"],

@@ -145,6 +145,23 @@ def test_validation_reports_malformed_csv_quotes() -> None:
         assert all(error.remedy for error in errors)
 
 
+def test_status_column_accepts_only_pending_and_legacy_files() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    pending, pending_errors = parse_orders_csv_text(header + "\n" + first_row + "\n")
+    assert len(pending) == 1 and pending_errors == []
+
+    legacy, legacy_errors = parse_orders_csv_text(
+        ",".join(header.split(",")[:-1]) + "\n" + ",".join(first_row.split(",")[:-1]) + "\n"
+    )
+    assert len(legacy) == 1 and legacy_errors == []
+
+    for status in ("completed", "failed", "cancelled", ""):
+        text = header + "\n" + first_row.removesuffix("pending") + status + "\n"
+        orders, errors = parse_orders_csv_text(text)
+        assert orders == []
+        assert any(error.column == "delivery_status" and error.row_number == 2 for error in errors)
+
+
 def test_csv_formula_injection_escaping() -> None:
     assert escape_csv_cell("=CMD()") == "'=CMD()"
     assert escape_csv_cell("+1+1") == "'+1+1"

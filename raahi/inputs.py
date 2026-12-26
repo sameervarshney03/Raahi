@@ -29,6 +29,7 @@ REQUIRED_COLUMNS: tuple[str, ...] = (
     "prior_failures",
     "preferred_slot",
 )
+OPTIONAL_COLUMNS: tuple[str, ...] = ("delivery_status",)
 
 VALID_PAYMENTS = {"COD", "prepaid"}
 VALID_ADDRESS_TYPES = {"home", "office"}
@@ -62,10 +63,10 @@ def template_csv_bytes() -> bytes:
     """Return a clean downloadable CSV template with the 3-parcel sample rows."""
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
-    writer.writerow(REQUIRED_COLUMNS)
-    writer.writerow(["A101", "2026-12-15", "E17", "12.9121", "77.6446", "800", "14:00", "18:00", "COD", "home", "1", "4", "2", "evening"])
-    writer.writerow(["A102", "2026-12-15", "E17", "12.9121", "77.6446", "600", "15:00", "18:00", "prepaid", "home", "1", "2", "0", "afternoon"])
-    writer.writerow(["A103", "2026-12-15", "E17", "12.9121", "77.6446", "900", "16:00", "17:00", "prepaid", "home", "1", "0", "0", "evening"])
+    writer.writerow((*REQUIRED_COLUMNS, *OPTIONAL_COLUMNS))
+    writer.writerow(["A101", "2026-12-15", "E17", "12.9121", "77.6446", "800", "14:00", "18:00", "COD", "home", "1", "4", "2", "evening", "pending"])
+    writer.writerow(["A102", "2026-12-15", "E17", "12.9121", "77.6446", "600", "15:00", "18:00", "prepaid", "home", "1", "2", "0", "afternoon", "pending"])
+    writer.writerow(["A103", "2026-12-15", "E17", "12.9121", "77.6446", "900", "16:00", "17:00", "prepaid", "home", "1", "0", "0", "evening", "pending"])
     return buf.getvalue().encode("utf-8")
 
 
@@ -213,7 +214,7 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                 remedy="Download the CSV template and ensure all required columns are present.",
             )
         ]
-    unsupported_cols = [c for c in clean_fieldnames if c not in REQUIRED_COLUMNS]
+    unsupported_cols = [c for c in clean_fieldnames if c not in (*REQUIRED_COLUMNS, *OPTIONAL_COLUMNS)]
     if unsupported_cols:
         return [], [
             ValidationErrorItem(
@@ -264,6 +265,16 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
         def get_str(col: str) -> str:
             v = raw_row.get(col)
             return "" if v is None else str(v).strip()
+
+        if "delivery_status" in clean_fieldnames:
+            status = get_str("delivery_status")
+            if status != "pending":
+                errors.append(ValidationErrorItem(
+                    row_number=idx,
+                    column="delivery_status",
+                    cause=f"Unsupported delivery_status '{status or '(blank)'}'. Only pending orders can be planned.",
+                    remedy="Remove completed, failed, or cancelled records from this dispatch batch; mark active orders as pending.",
+                ))
 
         order_id = get_str("order_id")
         if not order_id:

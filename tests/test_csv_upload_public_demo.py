@@ -321,6 +321,19 @@ def test_csv_validation_rejections_preserve_active_batch(tmp_path, monkeypatch):
         assert "validation_summary" not in r_quotes.json()["detail"]
         assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-11")}).json()["order_count"] == 60
 
+        # 12. An already completed order must not enter a new dispatch plan.
+        completed = _make_csv_bytes([_sample_row("COMPLETED1")]).decode("utf-8").splitlines()
+        completed_csv = (completed[0] + ",delivery_status\n" + completed[1] + ",completed\n").encode("utf-8")
+        r_completed = client.post(
+            "/api/v1/orders/upload",
+            files={"file": ("completed.csv", completed_csv, "text/csv")},
+            headers={"X-Raahi-Session": _sid("s-val-12")},
+        )
+        assert r_completed.status_code == 422
+        assert any(e["column"] == "delivery_status" for e in r_completed.json()["detail"]["errors"])
+        assert r_completed.json()["detail"]["validation_summary"]["invalid_records"] == 1
+        assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-12")}).json()["order_count"] == 60
+
         # Failed upload on a session preserves prior active data (here tested on s-val-6)
         assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-6")}).json()["order_count"] == 60
         assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-6")}).json()["dataset_kind"] == "synthetic"
