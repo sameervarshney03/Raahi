@@ -135,6 +135,13 @@ export const api = {
       validation_summary: CsvValidationSummary;
     }>("/api/v1/orders/upload", { method: "POST", body: fd });
   },
+  validateRidersCsv: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return fetchJson<{ detail: string; validation_summary: CsvValidationSummary }>(
+      "/api/v1/riders/validate", { method: "POST", body: fd }
+    );
+  },
   orders: (params: {
     search?: string;
     payment?: string;

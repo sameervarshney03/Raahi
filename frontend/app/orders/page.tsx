@@ -57,6 +57,10 @@ export default function OrdersPage() {
   const [uploadSuccess, setUploadSuccess] = useState<string>("");
   const [dataQuality, setDataQuality] = useState<DataQualityReport | null>(null);
   const [validationSummary, setValidationSummary] = useState<CsvValidationSummary | null>(null);
+  const [riderValidation, setRiderValidation] = useState<{
+    detail: string; summary: CsvValidationSummary | null; errors: string[]; ok: boolean;
+  } | null>(null);
+  const [validatingRiders, setValidatingRiders] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [stagedCsv, setStagedCsv] = useState<StagedCsvPreview | null>(null);
@@ -162,6 +166,40 @@ export default function OrdersPage() {
     const file = e.target.files?.[0];
     await stageSelectedFile(file);
     if (fileRef.current) fileRef.current.value = "";
+  };
+
+  const handleRiderValidation = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setRiderValidation(null);
+    if (!file.name.toLowerCase().endsWith(".csv") || file.size > MAX_CSV_BYTES || file.size === 0) {
+      setRiderValidation({
+        detail: "Select a non-empty .csv rider manifest up to 2 MB.", summary: null, errors: [], ok: false,
+      });
+      return;
+    }
+    setValidatingRiders(true);
+    try {
+      const result = await api.validateRidersCsv(file);
+      setRiderValidation({ detail: result.detail, summary: result.validation_summary, errors: [], ok: true });
+    } catch (error) {
+      const payload = error instanceof ApiError && error.payload && typeof error.payload === "object"
+        ? (error.payload as { detail?: string | {
+            detail?: string; validation_summary?: CsvValidationSummary;
+            errors?: Array<{ row_number: number | null; column: string; cause: string; remedy: string }>;
+          } }).detail
+        : undefined;
+      const result = typeof payload === "object" ? payload : undefined;
+      setRiderValidation({
+        detail: typeof payload === "string" ? payload : result?.detail ?? (error instanceof Error ? error.message : "Validation failed."),
+        summary: result?.validation_summary ?? null,
+        errors: result?.errors?.map((issue) => `${issue.row_number ?? "File"}: ${issue.column} — ${issue.cause} ${issue.remedy}`) ?? [],
+        ok: false,
+      });
+    } finally {
+      setValidatingRiders(false);
+    }
   };
 
   const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
@@ -499,6 +537,37 @@ export default function OrdersPage() {
           </a>
         ))}
       </div>
+
+      <Card>
+        <CardHeader className="py-3">
+          <CardTitle>Rider Manifest Preflight</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2 text-xs text-slate-700">
+          <p>Check a rider CSV for roster errors. This does not import riders or change the active plan.</p>
+          <input
+            type="file" accept=".csv,text/csv" aria-label="Validate rider manifest CSV"
+            disabled={!uploadsAllowed || validatingRiders} onChange={handleRiderValidation}
+            className="block w-full max-w-sm text-xs file:mr-3 file:rounded file:border file:border-slate-300 file:bg-slate-50 file:px-2 file:py-1"
+          />
+          {!uploadsAllowed && <p>CSV validation is disabled on this deployment.</p>}
+          {validatingRiders && <p>Validating rider manifest...</p>}
+          {riderValidation && (
+            <div className={`rounded border p-2 ${riderValidation.ok ? "border-teal-200 bg-teal-50" : "border-amber-200 bg-amber-50"}`}>
+              <p>{riderValidation.detail}</p>
+              {riderValidation.summary && (
+                <p className="mt-1 tabular-nums">
+                  Total {riderValidation.summary.total_records} · Valid {riderValidation.summary.valid_records} · Invalid {riderValidation.summary.invalid_records} · Duplicate IDs {riderValidation.summary.duplicate_records}
+                </p>
+              )}
+              {riderValidation.errors.length > 0 && (
+                <ul className="mt-1 list-disc pl-4">
+                  {riderValidation.errors.map((issue, index) => <li key={index}>{issue}</li>)}
+                </ul>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {uploadSuccess && (
         <div className="rounded-md border border-teal-200 bg-teal-50 px-4 py-2.5 text-sm text-teal-900 flex items-center gap-2">

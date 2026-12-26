@@ -39,6 +39,7 @@ from raahi.costs import (
 from raahi.inputs import dataframe_to_safe_csv_bytes, orders_to_csv_bytes, template_csv_bytes
 from raahi.models import Order, PlanResult, ScenarioSettings, seconds_to_ist
 from raahi.planning import build_review_queue
+from raahi.rider_inputs import validate_riders_csv_text
 from raahi.risk import RiskModelBundle
 from raahi.travel import classify_routing_mode
 
@@ -198,6 +199,37 @@ async def upload_orders_csv(
         status_code = int(payload.pop("status_code", 422))
         raise HTTPException(status_code=status_code, detail=payload)
     return payload
+
+
+@router.post("/riders/validate")
+async def validate_rider_manifest(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Preflight a rider roster; never save it or change planning assignments."""
+    if not is_csv_upload_allowed():
+        raise HTTPException(status_code=403, detail="CSV validation is disabled on the public synthetic demo.")
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=415, detail="Only CSV files (.csv) are supported.")
+    raw = await file.read(2 * 1024 * 1024 + 1)
+    if len(raw) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Rider CSV exceeds the 2 MB limit.")
+    if b"\x00" in raw:
+        raise HTTPException(status_code=422, detail="Rider CSV contains binary NUL bytes. Export UTF-8 text.")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=422, detail="Rider CSV must be UTF-8 text.") from exc
+    summary, errors = validate_riders_csv_text(text)
+    if errors:
+        detail: dict[str, Any] = {
+            "detail": "Rider manifest validation failed. No roster was imported.",
+            "errors": [asdict(error) for error in errors],
+        }
+        if summary is not None:
+            detail["validation_summary"] = summary
+        raise HTTPException(status_code=422, detail=detail)
+    return {
+        "validation_summary": summary,
+        "detail": "Rider manifest validated only. No roster was imported or applied to plans.",
+    }
 
 
 @router.get("/orders")

@@ -61,7 +61,7 @@ Used by `train_risk_model()` (`raahi/risk.py`) for first-attempt failure risk mo
 
 ## 3. Fleet & Riders (`riders_template.csv`)
 
-Reference fleet manifest schema for preparing future roster integration (`rider_id`, shift bounds `HH:MM` IST, vehicle capacity `capacity_g`, `vehicle_category`, `payment_model` = `active_route | fixed_shift`, rates in INR, and assigned `depot_id`). The current order-upload endpoint does **not** import this file or apply individual rider shifts/capacities; planning uses scenario-level fleet settings. Pseudonymise rider names (`R1`, `R2`, ...) before preparing a manifest.
+Reference fleet manifest schema for preparing future roster integration (`rider_id`, shift bounds `HH:MM` IST, vehicle capacity `capacity_g`, `vehicle_category`, `payment_model` = `active_route | fixed_shift`, rates in INR, and assigned `depot_id`). `POST /api/v1/riders/validate` checks CSV structure, unique pseudonymous IDs, same-day shifts, capacities from 1000 to 100000 g, non-negative finite rates, and required fields. It returns total/valid/invalid/duplicate/manual-correction counts and row-specific errors. The Orders page offers this preflight when CSV access is enabled. **Validation does not import the roster or apply individual rider shifts/capacities**; planning still uses scenario-level fleet settings. Pseudonymise rider names (`R1`, `R2`, ...) before preparing a manifest. The same 2 MB limit and public upload rate guard apply.
 
 ---
 

@@ -68,12 +68,13 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             "/api/v1/confirmations",
             "/api/v1/demo-mode/step",
             "/api/v1/orders/upload",
+            "/api/v1/riders/validate",
         }
 
         @app.middleware("http")
         async def public_demo_limits(request: Request, call_next):
             path = request.url.path
-            if path == "/api/v1/orders/upload" and request.method == "POST":
+            if path in {"/api/v1/orders/upload", "/api/v1/riders/validate"} and request.method == "POST":
                 if not is_csv_upload_allowed():
                     return JSONResponse({"detail": "Uploads are disabled on the public synthetic demo."}, status_code=403)
                 sess_key = (
