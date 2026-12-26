@@ -71,7 +71,7 @@ app.py                 Preserved standalone Streamlit prototype
 
 ## Installation & Quick Start (Windows PowerShell)
 
-For Vercel and Render setup, see [DEPLOYMENT.md](DEPLOYMENT.md).
+For Vercel and Render setup, see [DEPLOYMENT.md](DEPLOYMENT.md). Private, opt-in real rider location tracking is described in [GPS_TRACKING.md](GPS_TRACKING.md); it is disabled on the public synthetic demo.
 
 ### 1. Environment Configuration
 
@@ -164,3 +164,5 @@ On the cached OSRM Table + Route road network for the 60-order HSR Layout batch 
 - **ML & Full-Stack Dependencies:** `scikit-learn` (BSD-3-Clause), `FastAPI` / `Pydantic` / `Uvicorn` (MIT), `Next.js` / `React` / `Recharts` / `TanStack Query` (MIT), `Streamlit` (Apache-2.0).
 
 Detailed technical reports: [FINAL_BENCHMARK_REPORT.md](FINAL_BENCHMARK_REPORT.md) · [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) · [REAL_DATA_GUIDE.md](REAL_DATA_GUIDE.md) · [SETUP.md](SETUP.md) · [DEMO.md](DEMO.md).
+
+Custom order CSVs have a pre-upload address pin review for incomplete metadata, possible placeholder coordinates, and nearby but distinct entrance IDs. See [ADDRESS_REVIEW.md](ADDRESS_REVIEW.md) for evidence and limitations.

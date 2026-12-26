@@ -1,0 +1,26 @@
+# Feature progress
+
+This file tracks the original 14-feature roadmap. A feature is complete only after its implemented scope, automated checks, manual workflow, and branch state are reported accurately. Synthetic evaluation is never called a real-world pilot.
+
+| Feature | Priority | Status | Dependencies and remaining work | Verification | Commit |
+| --- | --- | --- | --- | --- | --- |
+| 1. Deployment reliability and demo readiness | Critical | TESTED AND VERIFIED | Live deployment settings can differ from the checked blueprint. | Full baseline Python suite, frontend typecheck/lint/build, local API smoke, deployed demo UI. | `b1c13c3` (pushed) |
+| 2. Real-world data integration and validation | Critical | IN PROGRESS | Strict supported order CSV and rider-manifest preflight exist; unsupported operational fields are rejected explicitly. Optional postal PIN and pseudonymous building/floor/landmark references round-trip through storage/export. Need complete test/manual acceptance and an anonymized real dataset for real-world evaluation. Rider manifest validation does not apply heterogeneous rider settings to planning. | Parser/address suite 23 passed; upload/rider validation suite 11 passed; storage/GPS regressions 10 passed; recovery regressions 55 passed. Latest focused combined suite 31 passed. Benchmark is synthetic. Full suite still blocked. | `451e607`, `111c18d`, `4ce86a4`, `7e55e9b`, `c109531` (local, unpushed); latest prototype commit local |
+| 3. Real-time rider GPS tracking | Critical | BLOCKED | User has no private HTTPS deployment yet; real phone-to-dispatcher acceptance must wait. Authenticated role-bound endpoints, current-IST-day batch guard, opt-in rider UI, and dispatcher-requested optional CARTO basemap are locally committed. | GPS suite 4 passed after current-day/historical-batch test; frontend typecheck/lint passed. Final build/full suite and browser acceptance unverified after automatic review rejection. | Local prototype commit (unpushed) |
+| 4. Intelligent address resolution | Critical | BLOCKED | Anonymized pin review, alias and conservative one-letter typo suggestions, postal PIN format/conflict checks, optional pseudonymous building/floor/landmark references, manual CSV correction, and optional map picker exist. Real address text normalization/geocoding and a private authenticated durable correction workflow still need implementation and provider/data policy; synthetic references are not verified street addresses. | Address suite 10 passed, including corrected pin propagation into imported stops, export round trip, old SQLite migration and distinct numbered entrances. Seven CSV frontend tests and typecheck/lint passed. Final build/full suite and browser acceptance unverified. | Local prototype commit (unpushed) |
+| 5. Failed-delivery prevention | Critical | NOT STARTED | Finish 2–4 first. | Not run. | None |
+| 6. Cost and savings calculation | Critical | NOT STARTED | Finish 2–4 first; existing cost accounting retained. | Not run for this feature. | None |
+| 7. Slot recommendations | High value | NOT STARTED | Finish 2–4 first. | Not run. | None |
+| 8. Business dashboard | High value | NOT STARTED | Finish 2–4 first. | Not run. | None |
+| 9. Traffic integration | High value | NOT STARTED | Finish 2–4 first. | Not run. | None |
+| 10. Authentication and role access | High value | NOT STARTED | GPS has narrow role credentials; the rest of the private application needs backend-enforced access control before handling real identities/addresses. | Not run for this feature. | None |
+| 11. Business ROI | Innovation | NOT STARTED | Finish 2–4 first; existing ROI implementation retained. | Not run for this feature. | None |
+| 12. Collection points | Innovation | NOT STARTED | Finish 2–4 first. | Not run. | None |
+| 13. Workload balancing | Innovation | NOT STARTED | Finish 2–4 first. | Not run. | None |
+| 14. Walking and parking | Innovation | NOT STARTED | Finish 2–4 first and obtain trustworthy geographic data. | Not run. | None |
+
+## Current verification gate
+
+An automatic execution review rejected earlier long-running Python-test and Next-build polling, and the later local backend/frontend terminal-session polls, after detecting an unidentified outbound Visual Studio telemetry request with an unverified payload. No sending process or payload was provided; this is not evidence that project tests failed or that Raahi generated the traffic. The local servers did not remain available for browser acceptance. Do not bypass the review. Identify the originating process/payload through host diagnostics, then use an approved ordinary verification path. Git for Windows also failed to launch its credential helper in the sandbox; six local commits remain unpushed. No fork, PR, merge to main, or force push is planned.
+
+The user chose synthetic fixtures for now and can provide an anonymized dataset and private geocoding key later. The user has no private HTTPS deployment yet and requested local/synthetic verification first. Real-data, provider-backed, and phone-to-dispatcher GPS results remain pending, not inferred from fixtures. The user sees no app notification containing telemetry diagnostics; no user terminal action is requested.

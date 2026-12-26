@@ -15,6 +15,10 @@ services:
         value: "1"
       - key: RAAHI_ALLOW_CSV_UPLOADS
         value: "0"
+      - key: RAAHI_GPS_ENABLED
+        value: "0"
+      - key: RAAHI_GPS_ALLOW_HTTP_LOOPBACK
+        value: "0"
       - key: RAAHI_SESSION_TTL_SECONDS
         value: "1800"
       - key: RAAHI_ALLOWED_OSRM_URLS

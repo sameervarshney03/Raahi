@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import math
+import re
 
 from raahi.inputs import _looks_like_contact_detail
 from raahi.models import ValidationErrorItem, ist_to_seconds
@@ -14,6 +15,7 @@ RIDER_COLUMNS = (
     "vehicle_category", "payment_model", "active_rate_per_min_rs",
     "fixed_shift_pay_rs", "depot_id",
 )
+RIDER_ID = re.compile(r"R[1-9][0-9]*\Z")
 
 
 def validate_riders_csv_text(text: str) -> tuple[dict[str, int] | None, list[ValidationErrorItem]]:
@@ -59,9 +61,9 @@ def validate_riders_csv_text(text: str) -> tuple[dict[str, int] | None, list[Val
             invalid_rows.add(number)
         row = {name: str(raw.get(name) or "").strip() for name in names}
         rider_id = row["rider_id"]
-        if not rider_id or _looks_like_contact_detail(rider_id):
-            errors.append(issue(number, "rider_id", "Missing or potentially personal rider ID.",
-                                "Use a non-empty pseudonymous ID such as R1."))
+        if not RIDER_ID.fullmatch(rider_id) or _looks_like_contact_detail(rider_id):
+            errors.append(issue(number, "rider_id", "Missing or invalid pseudonymous rider ID.",
+                                "Use a rider ID such as R1, R2, or R3; do not include names or contact details."))
             invalid_rows.add(number)
         elif rider_id in seen_ids:
             errors.append(issue(number, "rider_id", f"Duplicate rider_id (first on row {seen_ids[rider_id]}).",

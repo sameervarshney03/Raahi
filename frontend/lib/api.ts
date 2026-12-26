@@ -18,6 +18,7 @@ import type {
   RiskPredictionsResponse,
   RouteGeometryResponse,
   ScenarioSettings,
+  AddressReview,
   ScenariosResponse,
   SimulationStateResponse,
   SnapshotsResponse,
@@ -133,8 +134,15 @@ export const api = {
       version_num: number;
       data_quality_report?: DataQualityReport;
       validation_summary: CsvValidationSummary;
+      address_review: AddressReview;
     }>("/api/v1/orders/upload", { method: "POST", body: fd });
   },
+  reviewOrderAddresses: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return fetchJson<AddressReview>("/api/v1/orders/address-review", { method: "POST", body: fd });
+  },
+  activeAddressReview: () => fetchJson<AddressReview & { batch_id: string }>("/api/v1/orders/address-review"),
   validateRidersCsv: (file: File) => {
     const fd = new FormData();
     fd.append("file", file);

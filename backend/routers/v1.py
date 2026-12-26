@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import math
 from dataclasses import asdict
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
@@ -14,6 +16,7 @@ from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from backend.config import is_csv_upload_allowed, is_public_demo
+from backend.gps import gps_available, require_gps_role, validate_timestamp
 from backend.schemas.api import (
     BusinessRoiRequest,
     ConfirmationRequest,
@@ -22,6 +25,9 @@ from backend.schemas.api import (
     DemoLoadRequest,
     DemoStepRequest,
     DisruptionTriggerRequest,
+    GpsLocationRequest,
+    GpsOutcomeRequest,
+    GpsProblemRequest,
     OptimiseRequest,
     OrderOut,
     RiderOutcomeRequest,
@@ -29,6 +35,7 @@ from backend.schemas.api import (
     SimControlRequest,
 )
 from backend.services.engine import BASE_DIR, RaahiService
+from raahi.address_intelligence import review_address_pins
 from raahi.business import BusinessRoiRequestData
 from raahi.costs import (
     build_per_order_ledger,
@@ -36,8 +43,9 @@ from raahi.costs import (
     compute_actual_batch_metrics,
     compute_plan_cost,
 )
-from raahi.inputs import dataframe_to_safe_csv_bytes, orders_to_csv_bytes, template_csv_bytes
+from raahi.inputs import dataframe_to_safe_csv_bytes, orders_to_csv_bytes, parse_orders_csv_text, template_csv_bytes
 from raahi.models import Order, PlanResult, ScenarioSettings, seconds_to_ist
+from raahi.storage import IST
 from raahi.planning import build_review_queue
 from raahi.rider_inputs import validate_riders_csv_text
 from raahi.risk import RiskModelBundle
@@ -58,6 +66,35 @@ def get_service(request: Request) -> RaahiService:
             return owner
     session_id = request.headers.get("X-Raahi-Session") or request.query_params.get("session_id")
     return sessions.get(session_id) if session_id else default
+
+
+def _gps_context(svc: RaahiService, batch_id: str | None = None, snapshot_id: str | None = None) -> dict[str, Any]:
+    ctx = svc.get_active_context()
+    if ctx["meta"].get("source_label") != "csv_upload":
+        raise HTTPException(status_code=409, detail="Real GPS requires an active custom order batch.")
+    if ctx["meta"].get("planning_date") != datetime.now(IST).date().isoformat():
+        raise HTTPException(status_code=409, detail="Real GPS requires a custom batch scheduled for today in IST.")
+    if ctx["stale_plans"]:
+        raise HTTPException(status_code=409, detail="Reoptimise stale plans before sharing real GPS.")
+    if batch_id is not None and (batch_id != ctx["batch_id"] or snapshot_id != ctx["snapshot_id"]):
+        raise HTTPException(status_code=409, detail="Delivery batch or plan changed. Refresh assignments before sharing.")
+    return ctx
+
+
+def _gps_rider_route(ctx: dict[str, Any], rider_id: str):
+    route = next((r for r in ctx["plans"]["D"].routes if r.rider_id == rider_id), None)
+    if route is None or not route.stops:
+        raise HTTPException(status_code=403, detail="No active deliveries are assigned to this rider.")
+    return route
+
+
+def _gps_open_orders(svc: RaahiService, ctx: dict[str, Any], route) -> set[str]:
+    history: dict[str, list[Any]] = {}
+    for attempt in svc.storage.list_delivery_attempts(ctx["batch_id"]):
+        history.setdefault(attempt.order_id, []).append(attempt)
+    return {oid for stop in route.stops for oid in stop.order_ids if not (
+        history.get(oid) and (history[oid][-1].status == "delivered" or len(history[oid]) >= 2)
+    )}
 
 
 @router.get("/health")
@@ -83,6 +120,7 @@ def health_check(svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
         "stale_plans": ctx["stale_plans"],
         "public_demo": is_public_demo(),
         "csv_uploads_allowed": is_csv_upload_allowed(),
+        "gps_available": gps_available(),
         "dataset_kind": "custom" if source_label == "csv_upload" else "synthetic",
         "dataset_name": ctx["meta"].get("batch_name"),
         "source_label": source_label,
@@ -201,6 +239,40 @@ async def upload_orders_csv(
     return payload
 
 
+@router.get("/orders/address-review")
+def review_active_orders_addresses(svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
+    """Show unresolved pin evidence for the active session batch after import."""
+    ctx = svc.get_active_context()
+    return {"batch_id": ctx["batch_id"], **review_address_pins(ctx["orders"])}
+
+
+@router.post("/orders/address-review")
+async def review_orders_address_csv(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Preflight anonymised pins without importing or planning a batch."""
+    if not is_csv_upload_allowed():
+        raise HTTPException(status_code=403, detail="Address review is disabled when CSV uploads are disabled.")
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=415, detail="Only CSV uploads (.csv) are supported.")
+    raw = await file.read(2 * 1024 * 1024 + 1)
+    if len(raw) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="CSV exceeds the 2 MB limit.")
+    if not raw or b"\x00" in raw:
+        raise HTTPException(status_code=422, detail="Provide a non-empty plain UTF-8 CSV without binary NUL bytes.")
+    try:
+        content = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=422, detail="CSV must be UTF-8 text.") from exc
+    orders, errors = parse_orders_csv_text(content)
+    if errors:
+        raise HTTPException(status_code=422, detail={
+            "detail": "Fix order CSV validation issues before reviewing pins. No batch was imported.",
+            "errors": [asdict(error) for error in errors],
+        })
+    if len(orders) > 200:
+        raise HTTPException(status_code=422, detail="Address review supports at most 200 orders per CSV.")
+    return review_address_pins(orders)
+
+
 @router.post("/riders/validate")
 async def validate_rider_manifest(file: UploadFile = File(...)) -> dict[str, Any]:
     """Preflight a rider roster; never save it or change planning assignments."""
@@ -280,6 +352,10 @@ def list_orders(
                 order_id=o.order_id,
                 date=o.date,
                 entrance_id=o.entrance_id,
+                postal_code=o.postal_code,
+                building_ref=o.building_ref,
+                floor_ref=o.floor_ref,
+                landmark_ref=o.landmark_ref,
                 lat=o.lat,
                 lon=o.lon,
                 weight_g=o.weight_g,
@@ -384,6 +460,113 @@ def get_route_geometry_endpoint(
     svc: RaahiService = Depends(get_service),
 ) -> dict[str, Any]:
     return svc.get_route_geometries(plan_name=plan)
+
+
+@router.get("/gps/rider/me")
+def gps_rider_assignments(request: Request, svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
+    rider_id = require_gps_role(request, "rider")
+    ctx = _gps_context(svc)
+    route = _gps_rider_route(ctx, rider_id)
+    open_orders = _gps_open_orders(svc, ctx, route)
+    stops = []
+    for stop in route.stops:
+        remaining = [oid for oid in stop.order_ids if oid in open_orders]
+        stops.append({
+            "sequence": stop.sequence, "entrance_id": stop.entrance_id,
+            "lat": stop.lat, "lon": stop.lon, "order_ids": list(stop.order_ids),
+            "remaining_order_ids": remaining,
+            "eta_ist": seconds_to_ist(stop.service_start_s),
+        })
+    return {
+        "rider_id": rider_id, "batch_id": ctx["batch_id"], "snapshot_id": ctx["snapshot_id"],
+        "source": "real_gps", "sharing": any(
+            p["status"] in {"live", "stale"} for p in request.app.state.gps_tracker.list_for_plan(
+                ctx["batch_id"], ctx["snapshot_id"], {rider_id}
+            )
+        ),
+        "stops": stops,
+        "next_destination": next((stop for stop in stops if stop["remaining_order_ids"]), None),
+    }
+
+
+@router.post("/gps/rider/location")
+def record_real_rider_location(
+    req: GpsLocationRequest, request: Request, svc: RaahiService = Depends(get_service)
+) -> dict[str, Any]:
+    rider_id = require_gps_role(request, "rider")
+    if req.rider_id != rider_id:
+        raise HTTPException(status_code=403, detail="GPS credential does not match rider identity.")
+    if not all(math.isfinite(value) for value in (req.lat, req.lon, req.accuracy_m)):
+        raise HTTPException(status_code=422, detail="Location coordinates and accuracy must be finite.")
+    validate_timestamp(req.captured_at)
+    ctx = _gps_context(svc, req.batch_id, req.snapshot_id)
+    route = _gps_rider_route(ctx, rider_id)
+    if not _gps_open_orders(svc, ctx, route):
+        raise HTTPException(status_code=409, detail="No open deliveries remain for this rider.")
+    return request.app.state.gps_tracker.record(
+        rider_id, ctx["batch_id"], ctx["snapshot_id"],
+        req.lat, req.lon, req.accuracy_m, req.captured_at,
+    )
+
+
+@router.post("/gps/rider/stop")
+def stop_real_rider_location(request: Request) -> dict[str, str]:
+    rider_id = require_gps_role(request, "rider")
+    request.app.state.gps_tracker.stop(rider_id)
+    return {"status": "stopped"}
+
+
+@router.get("/gps/dispatcher/locations")
+def real_rider_locations(
+    request: Request, svc: RaahiService = Depends(get_service)
+) -> dict[str, Any]:
+    require_gps_role(request, "dispatcher")
+    ctx = _gps_context(svc)
+    assigned = {route.rider_id for route in ctx["plans"]["D"].routes if route.stops}
+    positions = request.app.state.gps_tracker.list_for_plan(
+        ctx["batch_id"], ctx["snapshot_id"], assigned
+    )
+    return {
+        "batch_id": ctx["batch_id"], "snapshot_id": ctx["snapshot_id"],
+        "source": "real_gps", "positions": positions,
+        "offline_riders": sorted(assigned - {point["rider_id"] for point in positions}),
+    }
+
+
+@router.post("/gps/rider/outcome")
+def record_authenticated_rider_outcome(
+    req: GpsOutcomeRequest, request: Request, svc: RaahiService = Depends(get_service)
+) -> dict[str, str]:
+    rider_id = require_gps_role(request, "rider")
+    ctx = _gps_context(svc, req.batch_id, req.snapshot_id)
+    route = _gps_rider_route(ctx, rider_id)
+    if req.order_id not in {oid for stop in route.stops for oid in stop.order_ids}:
+        raise HTTPException(status_code=403, detail="Order is not assigned to this rider.")
+    ok, message = svc.storage.record_delivery_attempt(
+        ctx["batch_id"], req.order_id, rider_id, req.status, req.failure_reason,
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=message)
+    return {"message": message}
+
+
+@router.post("/gps/rider/problem")
+def report_authenticated_rider_problem(
+    req: GpsProblemRequest, request: Request, svc: RaahiService = Depends(get_service)
+) -> dict[str, str]:
+    rider_id = require_gps_role(request, "rider")
+    ctx = _gps_context(svc, req.batch_id, req.snapshot_id)
+    _gps_rider_route(ctx, rider_id)
+    request.app.state.gps_tracker.report_problem(rider_id, ctx["batch_id"], ctx["snapshot_id"], req.category)
+    return {"status": "reported", "detail": "Dispatcher can review this report; the plan was not changed."}
+
+
+@router.get("/gps/dispatcher/problems")
+def real_rider_problems(request: Request, svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
+    require_gps_role(request, "dispatcher")
+    ctx = _gps_context(svc)
+    return {"batch_id": ctx["batch_id"], "snapshot_id": ctx["snapshot_id"],
+            "problems": request.app.state.gps_tracker.problems_for_plan(ctx["batch_id"], ctx["snapshot_id"])}
 
 
 @router.get("/riders/assignments")
@@ -803,6 +986,8 @@ def record_rider_outcome(
     svc: RaahiService = Depends(get_service),
 ) -> dict[str, Any]:
     ctx = svc.get_active_context()
+    if gps_available() and ctx["meta"].get("source_label") == "csv_upload":
+        raise HTTPException(status_code=403, detail="Use authenticated rider outcome reporting for this batch.")
     ok, msg = svc.storage.record_delivery_attempt(
         ctx["batch_id"], req.order_id, req.rider_id, req.status, req.failure_reason
     )

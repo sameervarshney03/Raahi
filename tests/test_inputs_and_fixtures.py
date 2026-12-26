@@ -175,6 +175,48 @@ def test_contact_details_in_identifiers_are_rejected_without_echoing_values() ->
         assert contact not in repr(errors)
 
 
+def test_invalid_csv_values_do_not_echo_accidental_contact_details() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    for original in ("2026-12-15", "12.9121", "800", "14:00", "COD", "pending"):
+        secret = "person@example.com"
+        csv_text = header + "\n" + first_row.replace(original, secret, 1) + "\n"
+        orders, errors = parse_orders_csv_text(csv_text)
+        assert orders == []
+        assert errors
+        assert secret not in repr(errors)
+
+
+def test_optional_indian_postal_code_round_trip_and_validation() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    with_postal = header + ",postal_code\n" + first_row + ",560102\n"
+    orders, errors = parse_orders_csv_text(with_postal)
+    assert errors == [] and orders[0].postal_code == "560102"
+    exported, export_errors = parse_orders_csv_text(orders_to_csv_bytes(orders).decode("utf-8"))
+    assert export_errors == [] and exported == orders
+    for invalid in ("056010", "56010", "56010x", "person@example.com"):
+        parsed, issues = parse_orders_csv_text(header + ",postal_code\n" + first_row + f",{invalid}\n")
+        assert parsed == []
+        assert any(issue.column == "postal_code" for issue in issues)
+        assert invalid not in repr(issues)
+
+
+def test_optional_anonymized_address_references_round_trip() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    names = ",building_ref,floor_ref,landmark_ref"
+    values = ",BLDG_7,F3,LANDMARK_2"
+    orders, errors = parse_orders_csv_text(header + names + "\n" + first_row + values + "\n")
+    assert errors == []
+    assert (orders[0].building_ref, orders[0].floor_ref, orders[0].landmark_ref) == (
+        "BLDG_7", "F3", "LANDMARK_2"
+    )
+    exported, issues = parse_orders_csv_text(orders_to_csv_bytes(orders).decode("utf-8"))
+    assert issues == [] and exported == orders
+    for invalid in ("person@example.com", "1234567890", "Flat 3, John"):
+        _, issues = parse_orders_csv_text(header + names + "\n" + first_row + f",{invalid},F3,LANDMARK_2\n")
+        assert any(issue.column == "building_ref" for issue in issues)
+        assert invalid not in repr(issues)
+
+
 def test_csv_formula_injection_escaping() -> None:
     assert escape_csv_cell("=CMD()") == "'=CMD()"
     assert escape_csv_cell("+1+1") == "'+1+1"

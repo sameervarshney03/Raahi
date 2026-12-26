@@ -48,6 +48,7 @@ export interface HealthResponse {
   stale_plans: boolean;
   public_demo?: boolean;
   csv_uploads_allowed?: boolean;
+  gps_available?: boolean;
   dataset_kind?: "synthetic" | "custom";
   dataset_name?: string;
   source_label?: string;
@@ -78,10 +79,36 @@ export interface ScenariosResponse {
   }>;
 }
 
+export interface AddressReview {
+  total_orders: number;
+  needs_review: number;
+  unverified_pins: number;
+  basis: string;
+  items: Array<{
+    order_id: string;
+    entrance_id: string;
+    postal_code: string;
+    building_ref: string;
+    floor_ref: string;
+    landmark_ref: string;
+    lat: number;
+    lon: number;
+    confidence: "needs_review" | "unverified_pin";
+    reasons: string[];
+    nearby_entrance_ids: string[];
+    possible_alias_ids: string[];
+    possible_typo_ids: string[];
+  }>;
+}
+
 export interface OrderItem {
   order_id: string;
   date: string;
   entrance_id: string;
+  postal_code: string;
+  building_ref: string;
+  floor_ref: string;
+  landmark_ref: string;
   lat: number;
   lon: number;
   weight_g: number;

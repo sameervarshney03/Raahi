@@ -18,6 +18,7 @@ from typing import Any
 import pandas as pd
 
 from backend.config import is_public_demo
+from raahi.address_intelligence import review_address_pins
 
 from raahi.benchmarks import (
     run_baseline_clarke_wright_cvrp,
@@ -436,6 +437,7 @@ class RaahiService:
                     "version_num": ver,
                     "job_id": job_id,
                     "data_quality_report": dq_report,
+                    "address_review": review_address_pins(parsed),
                     "validation_summary": validation_summary,
                 }
         except Exception as exc:

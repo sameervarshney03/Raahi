@@ -41,6 +41,12 @@ def test_manifest_structure_and_contact_details() -> None:
     assert "someone@example.com" not in repr(errors)
     assert any(e.column == "rider_id" for e in errors)
 
+    for rider_id in ("Amit Sharma", "R01", "driver-1"):
+        summary, errors = validate_riders_csv_text(HEADER + ROW.replace("R1,", f"{rider_id},", 1))
+        assert summary is not None and summary["invalid_records"] == 1
+        assert any(e.column == "rider_id" for e in errors)
+        assert rider_id not in repr(errors)
+
     summary, errors = validate_riders_csv_text(HEADER + '"unfinished\n')
     assert summary is None and any("Malformed CSV" in e.cause for e in errors)
     summary, errors = validate_riders_csv_text(HEADER.replace("depot_id", "unknown_field") + ROW)

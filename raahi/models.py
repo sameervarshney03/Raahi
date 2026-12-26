@@ -112,6 +112,10 @@ class Order:
     prior_attempts: int
     prior_failures: int
     preferred_slot: PreferredSlot
+    postal_code: str = ""
+    building_ref: str = ""
+    floor_ref: str = ""
+    landmark_ref: str = ""
     confirmed_start_s: int | None = None
     confirmed_end_s: int | None = None
 

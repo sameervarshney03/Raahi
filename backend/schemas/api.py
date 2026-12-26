@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal
+from datetime import datetime
 
 from pydantic import BaseModel, Field
 
@@ -84,10 +85,38 @@ class RiderOutcomeRequest(BaseModel):
     failure_reason: str = ""
 
 
+class GpsLocationRequest(BaseModel):
+    rider_id: str = Field(min_length=2, max_length=20)
+    batch_id: str = Field(min_length=1, max_length=80)
+    snapshot_id: str = Field(min_length=1, max_length=80)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    accuracy_m: float = Field(ge=0, le=100)
+    captured_at: datetime
+
+
+class GpsOutcomeRequest(BaseModel):
+    batch_id: str = Field(min_length=1, max_length=80)
+    snapshot_id: str = Field(min_length=1, max_length=80)
+    order_id: str = Field(min_length=1, max_length=120)
+    status: Literal["delivered", "failed"]
+    failure_reason: str = Field(default="", max_length=300)
+
+
+class GpsProblemRequest(BaseModel):
+    batch_id: str = Field(min_length=1, max_length=80)
+    snapshot_id: str = Field(min_length=1, max_length=80)
+    category: Literal["vehicle_breakdown", "traffic", "address_issue", "safety", "other"]
+
+
 class OrderOut(BaseModel):
     order_id: str
     date: str
     entrance_id: str
+    postal_code: str = ""
+    building_ref: str = ""
+    floor_ref: str = ""
+    landmark_ref: str = ""
     lat: float
     lon: float
     weight_g: int

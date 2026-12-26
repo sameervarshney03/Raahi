@@ -13,6 +13,8 @@ Downloadable templates and a 20-order synthetic Bengaluru test file are located 
 
 ## 1. Daily Dispatch Orders (`orders_template.csv`)
 
+Before upload, the Orders page can run a read-only [address pin review](ADDRESS_REVIEW.md). It flags incomplete address metadata, likely placeholder pins, and different entrance IDs within 15 m; it does not verify a pin or merge entrances. Edit the source CSV and repeat review to correct a destination before planning.
+
 ### Required Fields & Validation Rules
 Use one unique, non-empty header name per column and exactly one cell per header in every row. Only the template columns are supported; unknown columns (including volume, priority, rider assignment, and raw address fields) are rejected rather than silently ignored. `delivery_status` may be omitted for older files; if present, every row must say `pending`. Keep a trailing comma for a blank `preferred_slot` or any other empty final column; missing cells and extra cells are rejected with row-specific errors. Unbalanced CSV quotes return a file/row validation error without an unreliable record count. Dates must use the exact `YYYY-MM-DD` form.
 
@@ -31,6 +33,8 @@ Use one unique, non-empty header name per column and exactly one cell per header
 | `prior_failures` | integer | Non-negative integer satisfying `0 <= prior_failures <= prior_attempts`. |
 | `preferred_slot` | enum | `morning`, `afternoon`, `evening`, or `unknown` (missing preferences should map to `unknown`, never silently imputed as a match). |
 | `delivery_status` | optional enum | `pending` only when supplied. Completed, failed, cancelled and blank statuses are rejected because this endpoint creates a new dispatch plan; older files without the column remain supported. |
+| `postal_code` | optional string | Indian PIN format: six digits with first digit 1–9. Blank or omitted is allowed. This checks syntax only; it does not verify locality or that the coordinates are inside the postal area. Existing CSV templates remain valid without the column. |
+| `building_ref`, `floor_ref`, `landmark_ref` | optional strings | Pseudonymous references, up to 64 letters/digits/underscores/hyphens. Blank or omitted is allowed. Do not include names, phone numbers, or verbatim address text. References are retained in the batch and export; they do not alter entrance-based consolidation, routing coordinates, or geocode accuracy. |
 
 ### Post-Upload Data Quality Report
 For parseable CSVs, `POST /api/v1/orders/upload` returns a validation summary with total, valid, invalid, duplicate-ID, and manual-correction record counts. A rejected batch may contain individually valid rows, but **no rows are imported** until the complete batch passes validation. File-wide header or mixed-date errors mark every row as needing correction. Invalid records are counted once even if a row has several errors; duplicate records are a subset of invalid records. The response also gives row-specific causes and remedies.
@@ -61,7 +65,7 @@ Used by `train_risk_model()` (`raahi/risk.py`) for first-attempt failure risk mo
 
 ## 3. Fleet & Riders (`riders_template.csv`)
 
-Reference fleet manifest schema for preparing future roster integration (`rider_id`, shift bounds `HH:MM` IST, vehicle capacity `capacity_g`, `vehicle_category`, `payment_model` = `active_route | fixed_shift`, rates in INR, and assigned `depot_id`). `POST /api/v1/riders/validate` checks CSV structure, unique pseudonymous IDs, same-day shifts, capacities from 1000 to 100000 g, non-negative finite rates, and required fields. It returns total/valid/invalid/duplicate/manual-correction counts and row-specific errors. The Orders page offers this preflight when CSV access is enabled. **Validation does not import the roster or apply individual rider shifts/capacities**; planning still uses scenario-level fleet settings. Pseudonymise rider names (`R1`, `R2`, ...) before preparing a manifest. The same 2 MB limit and public upload rate guard apply.
+Reference fleet manifest schema for preparing future roster integration (`rider_id`, shift bounds `HH:MM` IST, vehicle capacity `capacity_g`, `vehicle_category`, `payment_model` = `active_route | fixed_shift`, rates in INR, and assigned `depot_id`). `POST /api/v1/riders/validate` checks CSV structure, unique pseudonymous IDs in the planner's `R1`, `R2`, ... format, same-day shifts, capacities from 1000 to 100000 g, non-negative finite rates, and required fields. It returns total/valid/invalid/duplicate/manual-correction counts and row-specific errors. The Orders page offers this preflight when CSV access is enabled. **Validation does not import the roster or apply individual rider shifts/capacities**; planning still uses scenario-level fleet settings. Pseudonymise rider names before preparing a manifest. The same 2 MB limit and public upload rate guard apply.
 
 ---
 
@@ -73,4 +77,5 @@ Persisted transactional handover log (`delivery_attempts` SQLite table). Records
 
 ## 5. Privacy & Formula Safety Standards
 - **Zero PII Policy:** Do not include customer names, phone numbers, email addresses, Aadhaar/ID numbers, or verbatim street flat strings in `order_id` or `entrance_id`; hash or map IDs via an external lookup before CSV export. The importer rejects obvious email addresses and contiguous Indian mobile numbers in these two ID fields, but this limited check cannot establish that a dataset is anonymized. Review and de-identify it before upload.
+- **Validation messages:** Row-specific errors identify a column and remedy without echoing invalid cell contents, which may accidentally contain private data. Uploaded CSV bytes still reach the configured backend and must be anonymized before transfer.
 - **Spreadsheet Formula Injection Protection:** All Raahi CSV exports escape cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r`.
