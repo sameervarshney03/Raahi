@@ -733,6 +733,14 @@ export interface DataQualityReport {
   warnings: string[];
 }
 
+export interface CsvValidationSummary {
+  total_records: number;
+  valid_records: number;
+  invalid_records: number;
+  duplicate_records: number;
+  manual_correction_records: number;
+}
+
 export interface BusinessRoiCaseMetrics {
   adoption_pct: number;
   realization_factor: number;

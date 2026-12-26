@@ -6,6 +6,7 @@ import csv
 import datetime as dt
 import io
 import math
+import re
 from typing import Any, Iterable
 
 import pandas as pd
@@ -171,8 +172,15 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
             )
         ]
 
-    reader = csv.DictReader(io.StringIO(stripped))
-    if reader.fieldnames is None:
+    reader = csv.DictReader(io.StringIO(stripped), strict=True)
+    try:
+        fieldnames = reader.fieldnames
+    except csv.Error:
+        return [], [ValidationErrorItem(
+            row_number=1, column="*", cause="Malformed CSV quoting in the header.",
+            remedy="Export a valid UTF-8 CSV with balanced double quotes and retry.",
+        )]
+    if fieldnames is None:
         return [], [
             ValidationErrorItem(
                 row_number=1,
@@ -182,8 +190,19 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
             )
         ]
 
-    clean_fieldnames = [f.strip() if f is not None else "" for f in reader.fieldnames]
+    clean_fieldnames = [f.strip() if f is not None else "" for f in fieldnames]
     reader.fieldnames = clean_fieldnames
+    duplicate_headers = sorted({f for f in clean_fieldnames if f and clean_fieldnames.count(f) > 1})
+    if duplicate_headers or "" in clean_fieldnames:
+        problem = f"Duplicate CSV header(s): {', '.join(duplicate_headers)}." if duplicate_headers else "CSV contains an unnamed header column."
+        return [], [
+            ValidationErrorItem(
+                row_number=1,
+                column="*",
+                cause=problem,
+                remedy="Give each header one unique non-empty name; download the CSV template for the required columns.",
+            )
+        ]
     missing_cols = [c for c in REQUIRED_COLUMNS if c not in clean_fieldnames]
     if missing_cols:
         return [], [
@@ -194,6 +213,16 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                 remedy="Download the CSV template and ensure all required columns are present.",
             )
         ]
+    unsupported_cols = [c for c in clean_fieldnames if c not in REQUIRED_COLUMNS]
+    if unsupported_cols:
+        return [], [
+            ValidationErrorItem(
+                row_number=1,
+                column=", ".join(unsupported_cols),
+                cause=f"Unsupported column(s) would be ignored: {', '.join(unsupported_cols)}.",
+                remedy="Use the orders CSV template. Keep unsupported fields in your source system until Raahi explicitly supports them.",
+            )
+        ]
 
     errors: list[ValidationErrorItem] = []
     orders: list[Order] = []
@@ -201,13 +230,36 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
     entrance_coords: dict[str, tuple[float, float, int]] = {}
     seen_dates: set[str] = set()
 
+    def rows():
+        try:
+            yield from enumerate(reader, start=2)
+        except csv.Error:
+            errors.append(ValidationErrorItem(
+                row_number=reader.line_num or None, column="*",
+                cause="Malformed CSV quoting in a data row.",
+                remedy="Export a valid UTF-8 CSV with balanced double quotes and retry.",
+            ))
+
     row_count = 0
-    for idx, raw_row in enumerate(reader, start=2):
+    for idx, raw_row in rows():
         # Skip completely empty trailing lines if all fields are None/empty
         if all((v is None or str(v).strip() == "") for v in raw_row.values()):
             continue
         row_count += 1
         row_errors_before = len(errors)
+        extra_cells = raw_row.get(None)
+        missing_cells = [name for name in clean_fieldnames if raw_row.get(name) is None]
+        if extra_cells is not None or missing_cells:
+            errors.append(
+                ValidationErrorItem(
+                    row_number=idx,
+                    column="*",
+                    cause=(f"CSV row has {len(extra_cells)} extra cell(s) beyond the header."
+                           if extra_cells is not None else
+                           f"CSV row is missing cell(s) for: {', '.join(missing_cells)}."),
+                    remedy="Ensure every row has exactly one cell per header, including empty optional values.",
+                )
+            )
 
         def get_str(col: str) -> str:
             v = raw_row.get(col)
@@ -247,6 +299,8 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
             )
         else:
             try:
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_str):
+                    raise ValueError("Date must use YYYY-MM-DD format.")
                 dt.date.fromisoformat(date_str)
                 seen_dates.add(date_str)
             except ValueError:
@@ -482,7 +536,7 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                 )
             )
 
-    if row_count == 0:
+    if row_count == 0 and not any(e.cause.startswith("Malformed CSV") for e in errors):
         errors.append(
             ValidationErrorItem(
                 row_number=None,
@@ -506,4 +560,37 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
     if errors:
         return [], errors
     return orders, []
+
+
+def summarize_orders_csv_validation(
+    csv_text: str, errors: list[ValidationErrorItem]
+) -> dict[str, int]:
+    """Count logical CSV records, including valid rows in a rejected batch.
+
+    A batch-level error (header or mixed planning dates) requires correcting the
+    batch as a whole, so every record is counted as needing correction. No rows
+    from a rejected batch are imported, even if some rows validate individually.
+    """
+    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
+    row_numbers = {
+        idx for idx, row in enumerate(reader, start=2)
+        if not all(v is None or str(v).strip() == "" for v in row.values())
+    }
+    total = len(row_numbers)
+    invalid_rows = {e.row_number for e in errors if e.row_number in row_numbers}
+    if any(e.row_number is None or e.row_number == 1 for e in errors):
+        invalid_rows = row_numbers
+    duplicates = {
+        e.row_number for e in errors
+        if e.row_number in row_numbers and e.column == "order_id"
+        and e.cause.startswith("Duplicate order_id")
+    }
+    invalid = len(invalid_rows)
+    return {
+        "total_records": total,
+        "valid_records": total - invalid,
+        "invalid_records": invalid,
+        "duplicate_records": len(duplicates),
+        "manual_correction_records": invalid,
+    }
 

@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { useHealth, useInvalidateAllRaahi } from "@/hooks/useRaahi";
-import type { DataQualityReport, OrderItem } from "@/types/raahi";
+import type { CsvValidationSummary, DataQualityReport, OrderItem } from "@/types/raahi";
 import {
   Badge,
   Button,
@@ -102,6 +102,7 @@ export default function OrdersPage() {
   >([]);
   const [uploadSuccess, setUploadSuccess] = useState<string>("");
   const [dataQuality, setDataQuality] = useState<DataQualityReport | null>(null);
+  const [validationSummary, setValidationSummary] = useState<CsvValidationSummary | null>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [stagedCsv, setStagedCsv] = useState<StagedCsvPreview | null>(null);
@@ -133,6 +134,7 @@ export default function OrdersPage() {
     if (!file) return;
     setUploadErrors([]);
     setUploadSuccess("");
+    setValidationSummary(null);
     const lower = file.name.toLowerCase();
     if (!lower.endsWith(".csv")) {
       setStagedCsv({
@@ -211,8 +213,10 @@ export default function OrdersPage() {
     setUploadErrors([]);
     setUploadSuccess("");
     setDataQuality(null);
+    setValidationSummary(null);
     try {
       const res = await api.uploadOrdersCsv(stagedCsv.file);
+      setValidationSummary(res.validation_summary);
       setUploadSuccess(
         `Imported ${res.order_count} valid orders into temporary Custom Dataset (${res.batch_id}, v${res.version_num}).`
       );
@@ -229,19 +233,24 @@ export default function OrdersPage() {
             detail?:
               | string
               | {
+                  detail?: string;
                   message?: string;
                   errors?: Array<{ row_number: number | null; column: string; cause: string; remedy: string }>;
+                  validation_summary?: CsvValidationSummary;
                 };
           }
         ).detail;
-        if (typeof d === "object" && d?.errors) {
+        if (typeof d === "object" && d?.validation_summary) {
+          setValidationSummary(d.validation_summary);
+        }
+        if (typeof d === "object" && d?.errors?.length) {
           setUploadErrors(d.errors);
         } else {
-          const msg = typeof d === "string" ? d : d?.message ?? err.message;
+          const msg = typeof d === "string" ? d : d?.detail ?? d?.message ?? err.message;
           setUploadErrors([{ row_number: null, column: "*", cause: msg, remedy: "Check CSV limits, rate limits, or job status." }]);
         }
       } else {
-        setUploadErrors([{ row_number: null, column: "*", cause: "Upload failed.", remedy: "Verify CSV file." }]);
+        setUploadErrors([{ row_number: null, column: "*", cause: err instanceof ApiError ? err.message : "Upload failed.", remedy: "Check the connection and retry." }]);
       }
     } finally {
       setUploading(false);
@@ -251,6 +260,7 @@ export default function OrdersPage() {
   const handleResetToDemo = async () => {
     setResettingDemo(true);
     setUploadErrors([]);
+    setValidationSummary(null);
     try {
       await api.resetDemo();
       setStagedCsv(null);
@@ -532,6 +542,24 @@ export default function OrdersPage() {
         </div>
       )}
 
+      {validationSummary && (
+        <Card data-testid="csv-validation-summary" className={uploadErrors.length ? "border-amber-200" : "border-teal-200"}>
+          <CardHeader className="py-2.5">
+            <CardTitle>CSV Validation Summary</CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs space-y-2">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 tabular-nums">
+              <div>Total: <b>{validationSummary.total_records}</b></div>
+              <div>Valid: <b>{validationSummary.valid_records}</b></div>
+              <div>Invalid: <b>{validationSummary.invalid_records}</b></div>
+              <div>Duplicate IDs: <b>{validationSummary.duplicate_records}</b></div>
+              <div>Needs correction: <b>{validationSummary.manual_correction_records}</b></div>
+            </div>
+            {uploadErrors.length > 0 && <p>No rows were imported. Follow the issue details and submit the complete batch again.</p>}
+          </CardContent>
+        </Card>
+      )}
+
       {dataQuality && (
         <Card data-testid="data-quality-report" className="border-teal-200 bg-white">
           <CardHeader className="py-2.5 flex flex-row flex-wrap items-center justify-between gap-2">
@@ -563,7 +591,7 @@ export default function OrdersPage() {
           <CardHeader className="border-red-200">
             <CardTitle className="text-red-800 flex items-center gap-2">
               <AlertCircle className="h-4 w-4" />
-              CSV Validation Failed ({uploadErrors.length} issue(s)) — Previous Valid Batch Preserved
+              CSV Upload Issues ({uploadErrors.length}) - Previous Valid Batch Preserved
             </CardTitle>
           </CardHeader>
           <CardContent className="p-0">

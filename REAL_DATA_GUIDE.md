@@ -14,6 +14,8 @@ Downloadable templates and a 20-order synthetic Bengaluru test file are located 
 ## 1. Daily Dispatch Orders (`orders_template.csv`)
 
 ### Required Fields & Validation Rules
+Use one unique, non-empty header name per column and exactly one cell per header in every row. Only the template columns are supported; unknown columns (including volume, priority, rider assignment, and raw address fields) are rejected rather than silently ignored. Keep a trailing comma for a blank optional `preferred_slot`; missing cells and extra cells are rejected with row-specific errors. Unbalanced CSV quotes return a file/row validation error without an unreliable record count. Dates must use the exact `YYYY-MM-DD` form.
+
 | Field | Type | Validation Rules & Missing-Data Handling |
 |---|---|---|
 | `order_id` | string | Unique non-empty pseudonymised ID per batch (`ORD_ANON_001`). Duplicate IDs rejected. Never store customer phone/email/name here. |
@@ -30,7 +32,9 @@ Downloadable templates and a 20-order synthetic Bengaluru test file are located 
 | `preferred_slot` | enum | `morning`, `afternoon`, `evening`, or `unknown` (missing preferences should map to `unknown`, never silently imputed as a match). |
 
 ### Post-Upload Data Quality Report
-Every uploaded CSV triggers an automatic quality summary (`POST /api/v1/orders/upload`) checking:
+For parseable CSVs, `POST /api/v1/orders/upload` returns a validation summary with total, valid, invalid, duplicate-ID, and manual-correction record counts. A rejected batch may contain individually valid rows, but **no rows are imported** until the complete batch passes validation. File-wide header or mixed-date errors mark every row as needing correction. Invalid records are counted once even if a row has several errors; duplicate records are a subset of invalid records. The response also gives row-specific causes and remedies.
+
+Accepted uploads additionally return a data-quality report checking:
 - Explicit origin badge: `"User-Uploaded CSV (Real-World / External Intake — Not Synthetic Seed-42)"`
 - Row count, unique entrances, average consolidation density (`parcels / entrance`)
 - COD share %, incomplete address %, cold-start (`prior_attempts = 0`) %, unknown preference %

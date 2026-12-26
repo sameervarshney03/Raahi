@@ -5,6 +5,7 @@ import type {
   CostBreakdownResponse,
   CustomerPortalView,
   DataQualityReport,
+  CsvValidationSummary,
   DemoModeStatus,
   GeoAnalyticsResponse,
   HealthResponse,
@@ -131,6 +132,7 @@ export const api = {
       snapshot_id: string;
       version_num: number;
       data_quality_report?: DataQualityReport;
+      validation_summary: CsvValidationSummary;
     }>("/api/v1/orders/upload", { method: "POST", body: fd });
   },
   orders: (params: {

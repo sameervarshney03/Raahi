@@ -16,6 +16,7 @@ from raahi.inputs import (
     escape_csv_cell,
     orders_to_csv_bytes,
     parse_orders_csv_text,
+    summarize_orders_csv_validation,
     template_csv_bytes,
 )
 
@@ -98,6 +99,50 @@ def test_validation_rejects_malformed_examples_and_edge_cases() -> None:
     assert "Non-positive weight_g" in causes
     assert "Negative prior_attempts" in causes
     assert "Invalid window" in causes
+
+
+def test_validation_rejects_ambiguous_csv_structure_and_compact_date() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    examples = {
+        "extra cell": (header + "\n" + first_row + ",unexpected\n", "extra cell"),
+        "missing cell": (header + "\n" + ",".join(first_row.split(",")[:-1]) + "\n", "missing cell"),
+        "duplicate header": (header + ",order_id\n" + first_row + ",OVERRIDE\n", "Duplicate CSV header"),
+        "unsupported header": (header + ",volume_cm3\n" + first_row + ",1500\n", "Unsupported column"),
+        "compact date": (header + "\n" + first_row.replace("2026-12-15", "20261215") + "\n", "Invalid date"),
+    }
+    for name, (csv_text, expected_cause) in examples.items():
+        orders, errors = parse_orders_csv_text(csv_text)
+        assert orders == [], name
+        assert any(expected_cause in error.cause for error in errors), name
+        assert all(error.remedy for error in errors), name
+
+
+def test_validation_summary_counts_records_once_per_row() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    duplicate = first_row
+    bad_coordinate = first_row.replace("A101", "BAD1").replace("12.9121", "95.0")
+    csv_text = "\n".join((header, first_row, duplicate, bad_coordinate, ""))
+    orders, errors = parse_orders_csv_text(csv_text)
+    assert orders == []
+    assert summarize_orders_csv_validation(csv_text, errors) == {
+        "total_records": 3,
+        "valid_records": 1,
+        "invalid_records": 2,
+        "duplicate_records": 1,
+        "manual_correction_records": 2,
+    }
+    valid, no_errors = parse_orders_csv_text(template_csv_bytes().decode("utf-8"))
+    assert len(valid) == 3
+    assert summarize_orders_csv_validation(template_csv_bytes().decode("utf-8"), no_errors)["valid_records"] == 3
+
+
+def test_validation_reports_malformed_csv_quotes() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    for csv_text in ('"' + header + "\n", header + "\n" + first_row + "\n\"unfinished\n"):
+        orders, errors = parse_orders_csv_text(csv_text)
+        assert orders == []
+        assert any("Malformed CSV quoting" in error.cause for error in errors)
+        assert all(error.remedy for error in errors)
 
 
 def test_csv_formula_injection_escaping() -> None:

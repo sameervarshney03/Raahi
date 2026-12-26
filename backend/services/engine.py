@@ -40,7 +40,7 @@ from raahi.fixtures import (
     three_parcel_fixture_orders,
     write_demo_data_files,
 )
-from raahi.inputs import dataframe_to_safe_csv_bytes, orders_to_csv_bytes, parse_orders_csv_text
+from raahi.inputs import dataframe_to_safe_csv_bytes, orders_to_csv_bytes, parse_orders_csv_text, summarize_orders_csv_validation
 from raahi.models import (
     Order,
     PlanResult,
@@ -335,16 +335,23 @@ class RaahiService:
     def upload_csv_batch(self, filename: str, csv_text: str) -> tuple[bool, dict[str, Any]]:
         safe_name = Path(filename or "uploaded.csv").name or "uploaded.csv"
         parsed, errs = parse_orders_csv_text(csv_text)
+        # A syntax-broken CSV has no trustworthy record count.
+        malformed_csv = any(e.cause.startswith("Malformed CSV") for e in errs)
+        validation_summary = None if malformed_csv else summarize_orders_csv_validation(csv_text, errs)
         if errs:
-            return False, {
+            payload = {
                 "status_code": 422,
                 "detail": f"CSV validation failed with {len(errs)} error(s). Previous valid batch preserved.",
                 "errors": [asdict(e) for e in errs],
             }
+            if validation_summary is not None:
+                payload["validation_summary"] = validation_summary
+            return False, payload
         if len(parsed) > 200:
             return False, {
                 "status_code": 422,
                 "detail": "CSV uploads are limited to 200 orders.",
+                "validation_summary": validation_summary,
                 "errors": [
                     {
                         "row_number": None,
@@ -429,6 +436,7 @@ class RaahiService:
                     "version_num": ver,
                     "job_id": job_id,
                     "data_quality_report": dq_report,
+                    "validation_summary": validation_summary,
                 }
         except Exception as exc:
             with self._lock:

@@ -135,6 +135,13 @@ def test_sample_csv_download_upload_optimisation_and_reset(tmp_path, monkeypatch
         payload = up.json()
         assert payload["order_count"] == 20
         assert payload["data_quality_report"]["row_count"] == 20
+        assert payload["validation_summary"] == {
+            "total_records": 20,
+            "valid_records": 20,
+            "invalid_records": 0,
+            "duplicate_records": 0,
+            "manual_correction_records": 0,
+        }
         # Ensure raw uploaded CSV contents are not logged
         for rec in caplog.records:
             assert "SMP201" not in rec.getMessage()
@@ -243,6 +250,13 @@ def test_csv_validation_rejections_preserve_active_batch(tmp_path, monkeypatch):
             headers={"X-Raahi-Session": _sid("s-val-5")},
         )
         assert r_dup.status_code == 422
+        assert r_dup.json()["detail"]["validation_summary"] == {
+            "total_records": 2,
+            "valid_records": 1,
+            "invalid_records": 1,
+            "duplicate_records": 1,
+            "manual_correction_records": 1,
+        }
 
         # 6. Invalid coordinates
         bad_coord = _make_csv_bytes([_sample_row("BADCOORD", lat=95.0)])
@@ -270,6 +284,42 @@ def test_csv_validation_rejections_preserve_active_batch(tmp_path, monkeypatch):
             headers={"X-Raahi-Session": _sid("s-val-8")},
         )
         assert r_many.status_code == 422
+
+        # 9. A row longer than the header must not silently drop its extra cell.
+        malformed_row = _make_csv_bytes([_sample_row("SHAPE1")]).decode("utf-8")
+        malformed_row = malformed_row.rstrip("\r\n") + ",unexpected\n"
+        r_shape = client.post(
+            "/api/v1/orders/upload",
+            files={"file": ("shape.csv", malformed_row.encode("utf-8"), "text/csv")},
+            headers={"X-Raahi-Session": _sid("s-val-9")},
+        )
+        assert r_shape.status_code == 422
+        assert any("extra cell" in e["cause"] for e in r_shape.json()["detail"]["errors"])
+        assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-9")}).json()["order_count"] == 60
+
+        # 10. Unsupported fields must not be silently dropped on import.
+        unsupported = _make_csv_bytes([_sample_row("UNKNOWN1")]).decode("utf-8").splitlines()
+        extra_header_csv = (unsupported[0] + ",volume_cm3\n" + unsupported[1] + ",1500\n").encode("utf-8")
+        r_unsupported = client.post(
+            "/api/v1/orders/upload",
+            files={"file": ("unsupported.csv", extra_header_csv, "text/csv")},
+            headers={"X-Raahi-Session": _sid("s-val-10")},
+        )
+        assert r_unsupported.status_code == 422
+        assert any("Unsupported column" in e["cause"] for e in r_unsupported.json()["detail"]["errors"])
+        assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-10")}).json()["order_count"] == 60
+
+        # 11. Broken CSV quoting is a structured 422, with no misleading row count.
+        broken_quotes = _make_csv_bytes([_sample_row("QUOTE1")]).decode("utf-8") + '"unfinished\n'
+        r_quotes = client.post(
+            "/api/v1/orders/upload",
+            files={"file": ("quotes.csv", broken_quotes.encode("utf-8"), "text/csv")},
+            headers={"X-Raahi-Session": _sid("s-val-11")},
+        )
+        assert r_quotes.status_code == 422
+        assert any("Malformed CSV quoting" in e["cause"] for e in r_quotes.json()["detail"]["errors"])
+        assert "validation_summary" not in r_quotes.json()["detail"]
+        assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-11")}).json()["order_count"] == 60
 
         # Failed upload on a session preserves prior active data (here tested on s-val-6)
         assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-6")}).json()["order_count"] == 60
