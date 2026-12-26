@@ -35,6 +35,13 @@ VALID_PAYMENTS = {"COD", "prepaid"}
 VALID_ADDRESS_TYPES = {"home", "office"}
 VALID_SLOTS = {"morning", "afternoon", "evening", "unknown"}
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+EMAIL_IN_ID = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.IGNORECASE)
+PHONE_IN_ID = re.compile(r"(?<!\d)(?:\+?91[-\s]?)?[6-9]\d{9}(?!\d)")
+
+
+def _looks_like_contact_detail(value: str) -> bool:
+    """Catch obvious contact details in IDs; this is not an anonymization guarantee."""
+    return bool(EMAIL_IN_ID.search(value) or PHONE_IN_ID.search(value))
 
 
 def escape_csv_cell(value: Any) -> Any:
@@ -286,12 +293,19 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                     remedy="Provide a unique non-empty order_id (e.g., A101).",
                 )
             )
+        elif _looks_like_contact_detail(order_id):
+            errors.append(ValidationErrorItem(
+                row_number=idx,
+                column="order_id",
+                cause="order_id appears to contain a phone number or email address.",
+                remedy="Replace contact details with a pseudonymous order ID before uploading.",
+            ))
         elif order_id in seen_ids:
             errors.append(
                 ValidationErrorItem(
                     row_number=idx,
                     column="order_id",
-                    cause=f"Duplicate order_id '{order_id}' (first seen on row {seen_ids[order_id]}).",
+                    cause=f"Duplicate order_id (first seen on row {seen_ids[order_id]}).",
                     remedy="Ensure every row has a unique order_id.",
                 )
             )
@@ -334,6 +348,13 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                     remedy="Provide a stable entrance identifier (e.g. E17).",
                 )
             )
+        elif _looks_like_contact_detail(entrance_id):
+            errors.append(ValidationErrorItem(
+                row_number=idx,
+                column="entrance_id",
+                cause="entrance_id appears to contain a phone number or email address.",
+                remedy="Replace contact details with a pseudonymous entrance ID before uploading.",
+            ))
 
         lat = _parse_strict_float(get_str("lat"), "lat", idx, errors)
         lon = _parse_strict_float(get_str("lon"), "lon", idx, errors)
@@ -367,7 +388,7 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                             row_number=idx,
                             column="lat, lon",
                             cause=(
-                                f"Conflicting coordinates for entrance_id '{entrance_id}': "
+                                "Conflicting coordinates for entrance_id: "
                                 f"({lat}, {lon}) differs from ({prev_lat}, {prev_lon}) on row {first_row}."
                             ),
                             remedy="Use identical coordinates for one entrance_id or assign distinct entrance IDs.",

@@ -162,6 +162,19 @@ def test_status_column_accepts_only_pending_and_legacy_files() -> None:
         assert any(error.column == "delivery_status" and error.row_number == 2 for error in errors)
 
 
+def test_contact_details_in_identifiers_are_rejected_without_echoing_values() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    for column, original, contact in (
+        ("order_id", "A101", "someone@example.com"),
+        ("entrance_id", "E17", "ENT_9999999999"),
+    ):
+        csv_text = header + "\n" + first_row.replace(original, contact, 1) + "\n"
+        orders, errors = parse_orders_csv_text(csv_text)
+        assert orders == []
+        assert any(error.column == column and "pseudonymous" in error.remedy for error in errors)
+        assert contact not in repr(errors)
+
+
 def test_csv_formula_injection_escaping() -> None:
     assert escape_csv_cell("=CMD()") == "'=CMD()"
     assert escape_csv_cell("+1+1") == "'+1+1"

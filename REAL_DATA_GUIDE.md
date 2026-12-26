@@ -72,5 +72,5 @@ Persisted transactional handover log (`delivery_attempts` SQLite table). Records
 ---
 
 ## 5. Privacy & Formula Safety Standards
-- **Zero PII Policy:** Do not include customer names, phone numbers, email addresses, Aadhaar/ID numbers, or verbatim street flat strings in `order_id` or `entrance_id`; hash or map IDs via an external lookup before CSV export.
+- **Zero PII Policy:** Do not include customer names, phone numbers, email addresses, Aadhaar/ID numbers, or verbatim street flat strings in `order_id` or `entrance_id`; hash or map IDs via an external lookup before CSV export. The importer rejects obvious email addresses and contiguous Indian mobile numbers in these two ID fields, but this limited check cannot establish that a dataset is anonymized. Review and de-identify it before upload.
 - **Spreadsheet Formula Injection Protection:** All Raahi CSV exports escape cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r`.

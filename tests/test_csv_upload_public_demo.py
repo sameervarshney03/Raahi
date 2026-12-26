@@ -339,6 +339,25 @@ def test_csv_validation_rejections_preserve_active_batch(tmp_path, monkeypatch):
         assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-6")}).json()["dataset_kind"] == "synthetic"
 
 
+def test_contact_details_in_csv_ids_do_not_enter_or_echo_from_upload(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAAHI_PUBLIC_DEMO", "1")
+    monkeypatch.setenv("RAAHI_ALLOW_CSV_UPLOADS", "1")
+    with TestClient(create_app(db_path=tmp_path / "contact.sqlite3")) as client:
+        session = {"X-Raahi-Session": _sid("contact-validation")}
+        unsafe = _make_csv_bytes([_sample_row("someone@example.com")])
+        response = client.post(
+            "/api/v1/orders/upload",
+            files={"file": ("contact.csv", unsafe, "text/csv")},
+            headers=session,
+        )
+        assert response.status_code == 422
+        assert "someone@example.com" not in response.text
+        assert any(e["column"] == "order_id" for e in response.json()["detail"]["errors"])
+        health = client.get("/api/v1/health", headers=session).json()
+        assert health["order_count"] == 60
+        assert health["dataset_kind"] == "synthetic"
+
+
 def test_session_isolation_between_two_independent_clients(tmp_path, monkeypatch):
     monkeypatch.setenv("RAAHI_PUBLIC_DEMO", "1")
     monkeypatch.setenv("RAAHI_ALLOW_CSV_UPLOADS", "1")
