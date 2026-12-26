@@ -1,6 +1,6 @@
 # Raahi · Real-World Anonymised Dataset Readiness Guide
 
-Raahi currently ships with deterministic synthetic data (`seed=42`, Bengaluru HSR Hub) for offline prototyping and verification. **Synthetic data is never labeled as real-world data.** To operate Raahi on anonymised operational logistics data, prepare CSV files conforming strictly to the schemas below.
+Raahi currently ships with deterministic synthetic data (`seed=42`, Bengaluru HSR Hub) for offline prototyping and verification. **Synthetic data is never labeled as real-world data.** Public research dataset fit is assessed in [PUBLIC_DATASET_FIT.md](PUBLIC_DATASET_FIT.md); none is imported as a default operational batch because required fields cannot be honestly mapped. To operate Raahi on anonymised operational logistics data, prepare CSV files conforming strictly to the schemas below.
 
 Downloadable templates and a 20-order synthetic Bengaluru test file are located in `data/templates/`, `data/demo/`, and via `/api/v1/orders/sample` or `/api/v1/templates/{orders|historical_attempts|riders|delivery_outcomes}`:
 - [sample_20_orders.csv](data/demo/sample_20_orders.csv) (20 validated synthetic Bengaluru orders for controlled upload demos)
