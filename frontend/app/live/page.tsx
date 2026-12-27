@@ -118,7 +118,7 @@ export default function LiveOperationsPage() {
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const connect = () => {
       if (stopped) return;
-      const source = new EventSource(api.simStreamUrl(700));
+      const source = new EventSource(api.simStreamUrl(700), { withCredentials: true });
       activeSource = source;
       const fallback = () => {
         if (stopped || activeSource !== source) return;
@@ -664,8 +664,8 @@ export default function LiveOperationsPage() {
                   <ul className="mt-2 space-y-1">
                     {sim.active_disruptions.traffic_multipliers.map((zone, index) => (
                       <li key={`${String(zone.area)}-${String(zone.expires_at_s)}-${index}`} className="flex flex-wrap justify-between gap-2">
-                        <span>{String(zone.area)} · {Number(zone.multiplier).toFixed(2)}× travel time</span>
-                        <span>Until {String(zone.expires_at_ist)} IST · {Math.max(0, Math.ceil((Number(zone.expires_at_s) - sim.sim_time_s) / 60))} min left</span>
+                        <span>{String(zone.area)} Â· {Number(zone.multiplier).toFixed(2)}Ã— travel time</span>
+                        <span>Until {String(zone.expires_at_ist)} IST Â· {Math.max(0, Math.ceil((Number(zone.expires_at_s) - sim.sim_time_s) / 60))} min left</span>
                       </li>
                     ))}
                   </ul>

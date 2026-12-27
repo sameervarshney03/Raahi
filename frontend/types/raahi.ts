@@ -895,3 +895,40 @@ export interface GeoAnalyticsResponse {
   }>;
   note: string;
 }
+
+
+export interface CollectionPreview {
+  before: CollectionMetrics;
+  after: CollectionMetrics;
+  comparison_issue: string | null;
+  operating_saving_rs: number | null;
+  orders: Array<{order_id: string; original_entrance: string; one_way_straight_line_m: number; receiving_start_ist: string; receiving_end_ist: string; proposed_rider: string | null; proposed_ist: string | null}>;
+  note: string;
+}
+export interface CollectionMetrics {
+  assigned: number; visits: number; distance_km: number; route_minutes: number;
+  operating_cost_rs: number; feasible: boolean;
+}
+export interface WalkingAlternative {
+  feasible: boolean; violations: string[]; driving_m: number; walking_m: number;
+  elapsed_min: number; end_ist: string;
+  stops: Array<{sequence: number; entrance_id: string; start_ist: string; end_ist: string}>;
+}
+export interface WalkingPreview {
+  direct: WalkingAlternative;
+  park_and_walk: WalkingAlternative;
+  time_saving_min: number | null;
+  carry_weight_g: number;
+  note: string;
+}
+
+
+export interface BalanceMetrics {
+  max_route_min: number; spread_min: number; operating_cost_rs: number;
+  riders: Array<{rider_id:string; route_min:number; parcels:number; peak_load_g:number}>;
+}
+export interface BalancePreview {
+  before: BalanceMetrics; after: BalanceMetrics;
+  moves: Array<{order_ids:string[]; from_rider:string; to_rider:string}>;
+  note: string;
+}

@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from backend.access import install_private_access
 from backend.config import is_csv_upload_allowed, is_public_demo, session_ttl_seconds
 from backend.demo_sessions import DemoSessions
 from backend.gps import GpsTracker
@@ -65,7 +66,11 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
-    origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    local_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    origins = (
+        [] if os.getenv("RAAHI_PRIVATE_ACCESS") == "1" and os.getenv("RAAHI_PRIVATE_ALLOW_HTTP_LOOPBACK") != "1"
+        else local_origins
+    )
     origins.extend(origin.strip().rstrip("/") for origin in os.getenv("RAAHI_CORS_ORIGINS", "").split(",") if origin.strip())
 
     if is_public_demo():
@@ -83,6 +88,9 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             "/api/v1/demo-mode/step",
             "/api/v1/orders/upload",
             "/api/v1/riders/validate",
+            "/api/v1/alternatives/collection",
+            "/api/v1/alternatives/walking",
+            "/api/v1/alternatives/balance",
         }
 
         @app.middleware("http")
@@ -135,6 +143,8 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             response.headers["Cache-Control"] = "no-store, private"
             response.headers["Pragma"] = "no-cache"
         return response
+
+    install_private_access(app, origins)
 
     app.add_middleware(
         CORSMiddleware,

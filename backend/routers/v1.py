@@ -19,6 +19,9 @@ from backend.config import is_csv_upload_allowed, is_public_demo
 from backend.gps import gps_available, require_gps_role, validate_timestamp
 from backend.schemas.api import (
     BusinessRoiRequest,
+    CollectionPreviewRequest,
+    BalancePreviewRequest,
+    WalkingPreviewRequest,
     ConfirmationRequest,
     CreateScenarioRequest,
     CustomerActionRequest,
@@ -35,6 +38,7 @@ from backend.schemas.api import (
     SimControlRequest,
 )
 from backend.services.engine import BASE_DIR, RaahiService
+from raahi.alternatives import preview_balance, preview_collection, preview_walking
 from raahi.address_intelligence import review_address_pins
 from raahi.business import BusinessRoiRequestData
 from raahi.costs import (
@@ -667,6 +671,42 @@ def get_rider_assignments(
     }
 
 
+@router.get("/auth/rider/manifest")
+def private_rider_manifest(request: Request, svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
+    principal = getattr(request.state, "private_principal", None)
+    if principal is None or principal.role != "rider":
+        raise HTTPException(403, "A private rider session is required.")
+    with svc._lock:
+        ctx = svc.get_active_context()
+        if ctx["stale_plans"]:
+            raise HTTPException(409, "Waiting for dispatcher to reoptimise the plan.")
+        view = get_rider_assignments(plan="D", rider_id=principal.rider_id, svc=svc)
+        return {"batch_id": ctx["batch_id"], "snapshot_id": ctx["snapshot_id"],
+                "rider_id": principal.rider_id, "riders": view["riders"]}
+
+
+@router.post("/auth/rider/outcome")
+def private_rider_outcome(req: GpsOutcomeRequest, request: Request,
+                          svc: RaahiService = Depends(get_service)) -> dict[str, str]:
+    principal = getattr(request.state, "private_principal", None)
+    if principal is None or principal.role != "rider":
+        raise HTTPException(403, "A private rider session is required.")
+    with svc._lock:
+        ctx = svc.get_active_context()
+        if (ctx["stale_plans"] or req.batch_id != ctx["batch_id"]
+                or req.snapshot_id != ctx["snapshot_id"]):
+            raise HTTPException(409, "Batch or plan changed. Refresh your assignments.")
+        route = next((r for r in ctx["plans"]["D"].routes if r.rider_id == principal.rider_id), None)
+        if route is None or req.order_id not in {oid for stop in route.stops for oid in stop.order_ids}:
+            raise HTTPException(403, "Order is not assigned to this rider.")
+        ok, message = svc.storage.record_delivery_attempt(
+            ctx["batch_id"], req.order_id, principal.rider_id, req.status, req.failure_reason,
+        )
+        if not ok:
+            raise HTTPException(400, message)
+        return {"message": message}
+
+
 @router.get("/consolidation")
 def get_consolidation(
     plan: str = Query(default="D"),
@@ -1123,6 +1163,9 @@ async def stream_simulation_state(
         while True:
             if await request.is_disconnected():
                 break
+            access = request.app.state.private_access
+            if access.enabled and access.principal(request) is None:
+                break
             snap = await run_in_threadpool(svc.get_simulation_snapshot)
             yield f"data: {json.dumps(snap)}\n\n"
             await asyncio.sleep(interval_ms / 1000.0)
@@ -1291,3 +1334,47 @@ def download_real_data_template(kind: str) -> Response:
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{allowed[kind]}"'},
     )
+
+
+def _preview_context(svc: RaahiService, req: CollectionPreviewRequest | WalkingPreviewRequest | BalancePreviewRequest):
+    ctx = svc.get_active_context()
+    if ctx["stale_plans"] or req.batch_id != ctx["batch_id"] or req.snapshot_id != ctx["snapshot_id"]:
+        raise HTTPException(409, "Plan changed or is stale. Refresh the route and reoptimise first.")
+    return ctx
+
+
+@router.post("/alternatives/collection")
+def collection_preview(req: CollectionPreviewRequest, svc: RaahiService = Depends(get_service)):
+    with svc._lock:
+        ctx = _preview_context(svc, req)
+        attempted = {a.order_id for a in svc.storage.list_delivery_attempts(ctx["batch_id"])}
+        try:
+            return preview_collection(ctx["effective_orders"], ctx["snapshot_settings"], req, attempted)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/alternatives/walking")
+def walking_preview(req: WalkingPreviewRequest, svc: RaahiService = Depends(get_service)):
+    with svc._lock:
+        ctx = _preview_context(svc, req)
+        route = next((r for r in ctx["plans"]["D"].routes if r.rider_id == req.rider_id), None)
+        if route is None:
+            raise HTTPException(404, "Rider not found in the current Plan D.")
+        try:
+            return preview_walking(route, ctx["snapshot_settings"], req)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/alternatives/balance")
+def balance_preview(req: BalancePreviewRequest, svc: RaahiService = Depends(get_service)):
+    with svc._lock:
+        ctx = _preview_context(svc, req)
+        if svc.storage.list_delivery_attempts(ctx["batch_id"]):
+            raise HTTPException(409, "Workload transfer preview requires a batch without recorded attempts.")
+        try:
+            return preview_balance(ctx["effective_orders"], ctx["plans"]["D"], ctx["matrix"],
+                                   ctx["snapshot_settings"], req.max_extra_cost_rs, req.max_moves)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc

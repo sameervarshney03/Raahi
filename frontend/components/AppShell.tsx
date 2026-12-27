@@ -33,6 +33,7 @@ const NAV_ITEMS = [
   { href: "/orders", label: "Orders", icon: Package },
   { href: "/risk", label: "Failure Prediction", icon: ShieldAlert },
   { href: "/consolidation", label: "Consolidation", icon: Layers },
+  { href: "/alternatives", label: "Delivery Alternatives", icon: MapPin },
   { href: "/simulator", label: "Cost Simulator", icon: Calculator },
   { href: "/business", label: "Business Impact", icon: TrendingUp },
   { href: "/rider", label: "Rider View", icon: Smartphone },

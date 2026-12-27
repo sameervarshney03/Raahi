@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
 import { AppShell } from "@/components/AppShell";
+import { PrivateAccessGate } from "@/components/PrivateAccessGate";
 
 export const metadata: Metadata = {
   title: "Raahi · Last-Mile Delivery Optimisation",
@@ -18,7 +19,7 @@ export default function RootLayout({
     <html lang="en">
       <body className="antialiased">
         <Providers>
-          <AppShell>{children}</AppShell>
+          <PrivateAccessGate><AppShell>{children}</AppShell></PrivateAccessGate>
         </Providers>
       </body>
     </html>

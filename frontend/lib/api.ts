@@ -1,5 +1,8 @@
 import type {
   BenchmarksResponse,
+  CollectionPreview,
+  BalancePreview,
+  WalkingPreview,
   ConsolidationResponse,
   BusinessRoiResponse,
   CostBreakdownResponse,
@@ -14,6 +17,7 @@ import type {
   PendingProposal,
   PlansCompareResponse,
   RiderAssignmentsResponse,
+  RiderAssignment,
   RiderOutcomesResponse,
   RiskPredictionsResponse,
   RouteGeometryResponse,
@@ -64,12 +68,13 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   const abortFromCaller = () => controller.abort();
   if (callerSignal?.aborted) abortFromCaller();
   else callerSignal?.addEventListener("abort", abortFromCaller, { once: true });
-  const timeout = setTimeout(() => controller.abort(), path === "/api/v1/health" ? 90_000 : 30_000);
+  const timeout = setTimeout(() => controller.abort(), (path === "/api/v1/health" || path === "/api/v1/auth/session") ? 90_000 : 30_000);
   const sessionId = getDemoSessionId();
   try {
     const res = await fetch(`${API_BASE}${path}`, {
       ...init,
       signal: controller.signal,
+      credentials: "include",
       headers: {
         ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
         ...(init?.headers || {}),
@@ -91,6 +96,9 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
           }
         }
       } catch { /* keep HTTP status message */ }
+      if (res.status === 401 && !["/api/v1/auth/session", "/api/v1/auth/login", "/api/v1/auth/logout"].includes(path) && typeof window !== "undefined") {
+        window.dispatchEvent(new Event("raahi-private-session-required"));
+      }
       throw new ApiError(msg, res.status, payload);
     }
     return await res.json() as T;
@@ -115,7 +123,21 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   }
 }
 
+export type PrivateSession = { enabled: boolean; role: "dispatcher" | "rider" | null; rider_id: string | null };
+export type PrivateManifest = { batch_id: string; snapshot_id: string; rider_id: string; riders: RiderAssignment[] };
+
 export const api = {
+  privateSession: () => fetchJson<PrivateSession>("/api/v1/auth/session"),
+  privateSignIn: (token: string) => fetchJson<PrivateSession>("/api/v1/auth/login", {
+    method: "POST", body: JSON.stringify({ token }),
+  }),
+  privateSignOut: () => fetchJson<PrivateSession>("/api/v1/auth/logout", { method: "POST" }),
+  privateManifest: () => fetchJson<PrivateManifest>("/api/v1/auth/rider/manifest"),
+  privateOutcome: (payload: {batch_id: string; snapshot_id: string; order_id: string; status: "delivered" | "failed"; failure_reason: string}) =>
+    fetchJson<{message: string}>("/api/v1/auth/rider/outcome", { method: "POST", body: JSON.stringify(payload) }),
+  collectionPreview: (payload: Record<string, unknown>) => fetchJson<CollectionPreview>("/api/v1/alternatives/collection", {method: "POST", body: JSON.stringify(payload)}),
+  balancePreview: (payload: Record<string, unknown>) => fetchJson<BalancePreview>("/api/v1/alternatives/balance", {method: "POST", body: JSON.stringify(payload)}),
+  walkingPreview: (payload: Record<string, unknown>) => fetchJson<WalkingPreview>("/api/v1/alternatives/walking", {method: "POST", body: JSON.stringify(payload)}),
   health: () => fetchJson<HealthResponse>("/api/v1/health"),
   scenarios: () => fetchJson<ScenariosResponse>("/api/v1/scenarios"),
   loadDemo: (fixture: "demo60" | "three_parcel" | "stress" = "demo60", seed = 42) =>

@@ -166,3 +166,8 @@ On the cached OSRM Table + Route road network for the 60-order HSR Layout batch 
 Detailed technical reports: [FINAL_BENCHMARK_REPORT.md](FINAL_BENCHMARK_REPORT.md) · [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) · [REAL_DATA_GUIDE.md](REAL_DATA_GUIDE.md) · [SETUP.md](SETUP.md) · [DEMO.md](DEMO.md).
 
 Custom order CSVs have a pre-upload address pin review for incomplete metadata, possible placeholder coordinates, and nearby but distinct entrance IDs. See [ADDRESS_REVIEW.md](ADDRESS_REVIEW.md) for evidence and limitations.
+
+
+### Optional private workspace and delivery alternatives
+
+The public synthetic demo remains available without sign-in. See [Private workspace access](PRIVATE_ACCESS.md) for opt-in, privately provisioned dispatcher and rider role access, and [Delivery alternatives](DELIVERY_ALTERNATIVES.md) for read-only collection-point, park-and-walk and workload-balancing scenario comparisons. These are locally tested prototype workflows, not verified real-world operations.

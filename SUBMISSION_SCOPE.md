@@ -36,3 +36,10 @@ The focused offline end-to-end smoke test (`tests/test_end_to_end_smoke.py`) pas
 Dispatcher-entered traffic assumptions, break-even daily order volume, and route workload review are now available locally. Traffic is simulated, workload review is advisory rather than automatic rebalancing, and ROI is modeled rather than observed. Include only after browser acceptance; no external providers or private identities are required. Real GPS remains omitted until physical phone acceptance.
 
 Latest focused release checks: 54 recovery tests, 5 business/ROI API and calculation tests, 22 frontend helper tests, sample CSV upload/reset, offline end-to-end smoke, TypeScript and modified-file lint passed. Production build and complete browser rehearsal remain unverified.
+
+
+## December 27 additional feature batch
+
+All roadmap feature areas now have an implementation or prototype. The public demo can show the new Delivery Alternatives page: prepaid collection-point scenario, constrained walking/parking segment comparison, and automatic workload-balancing preview. All are read-only; do not claim real facility availability, actual consents, or live transfers. The private workspace gate is optional and must remain off on the public demo. Its HTTPS deployment and phone GPS tests are still pending.
+
+Use the synthetic route/recovery story as the primary demo; show the alternatives only after browser acceptance. The new focused backend suite covers 74 tests, two public CSV/demo regressions passed, and the frontend helper suite covers 22 tests; TypeScript and modified-file lint passed. Production build and browser walkthrough remain unverified.
