@@ -11,7 +11,7 @@ This file tracks the original 14-feature roadmap. A feature is complete only aft
 | 5. Failed-delivery prevention | Critical | LOCAL WORKFLOW IMPLEMENTED | Filter feasible confirmations, manual checks and confirmed orders. Contact is simulated. Browser walkthrough pending. | 3 prevention tests, TypeScript and 5 risk/planning and smoke tests passed. | Feature branch |
 | 6. Cost and savings calculation | Critical | LOCAL IMPLEMENTATION | Cost Simulator reconciles baseline and D by category, with coverage and stale-plan checks. Browser acceptance pending. | Two savings tests and TypeScript passed. | Feature branch |
 | 7. Slot recommendations | High value | LOCAL IMPLEMENTATION | Risk review compares lower-risk options, prioritizes feasible windows and explains conflicts. Browser acceptance pending. | Six planning/smoke tests, three prevention tests and TypeScript passed. | Feature branch |
-| 8. Business dashboard | High value | NOT STARTED | Finish 2–4 first. | Not run. | None |
+| 8. Business dashboard | High value | OVERVIEW IMPLEMENTED | Overview links route exceptions, pending checks and reconciled savings to operational views. Browser acceptance pending. | Shared calculation tests and TypeScript. | Feature branch |
 | 9. Traffic integration | High value | NOT STARTED | Finish 2–4 first. | Not run. | None |
 | 10. Authentication and role access | High value | NOT STARTED | GPS has narrow role credentials; the rest of the private application needs backend-enforced access control before handling real identities/addresses. | Not run for this feature. | None |
 | 11. Business ROI | Innovation | NOT STARTED | Finish 2–4 first; existing ROI implementation retained. | Not run for this feature. | None |
