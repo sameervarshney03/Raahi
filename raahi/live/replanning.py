@@ -109,9 +109,11 @@ def _extend_matrix_with_virtual_nodes(
             straight = haversine_metres(lat1, lon1, lat2, lon2)
             d_val = max(1, int(round(straight * settings.detour_factor))) if straight > 1.0 else 0
             t_val = max(1, int(round(d_val / speed_mps))) if d_val > 0 else 0
-            for affected, multiplier in traffic_zones:
-                if i in affected or j in affected:
-                    t_val = int(round(t_val * multiplier))
+            edge_multiplier = max(
+                (multiplier for affected, multiplier in traffic_zones if i in affected or j in affected),
+                default=1.0,
+            )
+            t_val = int(round(t_val * edge_multiplier))
             dist_m[i][j] = d_val
             dur_s[i][j] = t_val
 

@@ -121,7 +121,7 @@ def test_restore_route_only_change_before_execution_or_block_after_advance(advan
     state.rider_states["R2"].available = False
     old_plan = serialize_sim_state(state)["active_plan"]
     proposal = trigger_disruption(state, rb, "traffic_congestion",
-                                  {"area": "no-matching-area", "multiplier": 1.1, "duration_min": 30})["proposal"]
+                                  {"area": "all", "multiplier": 1.1, "duration_min": 30})["proposal"]
     accepted = accept_pending_proposal(state, proposal["proposal_id"])["simulation"]
     assert not proposal["handover_orders"]
     assert accepted["can_restore_previous"]
@@ -483,13 +483,20 @@ def test_traffic_applies_to_midroute_virtual_edges(monkeypatch):
     settle_and_evaluate_simulation(state)
     matrices = _capture_replanning_matrix(monkeypatch)
     hub = state.settings.depot_id
-    baseline = trigger_disruption(state, rb, "traffic_congestion",
-                                  {"area": "no-matching-area", "multiplier": 2})["proposal"]
-    normal = matrices[-1].dur("CUR_R1", hub)
-    assert normal > 0
-    reject_pending_proposal(state, baseline["proposal_id"])
+    from raahi.live.replanning import _extend_matrix_with_virtual_nodes
+
+    before = serialize_sim_state(state)
+    with pytest.raises(ValueError, match="Traffic area"):
+        trigger_disruption(state, rb, "traffic_congestion",
+                           {"area": "no-matching-area", "multiplier": 2})
+    assert serialize_sim_state(state) == before
     trigger_disruption(state, rb, "traffic_congestion", {"area": "all", "multiplier": 2})
     matrix = matrices[-1]
+    normal = _extend_matrix_with_virtual_nodes(
+        state.base_matrix, [("CUR_R1", *matrix.coords["CUR_R1"])], state.settings,
+        traffic_multipliers=[],
+    ).dur("CUR_R1", hub)
+    assert normal > 0
     assert matrix.dur("CUR_R1", hub) == 2 * normal
     assert matrix.dur(hub, "CUR_R1") == 2 * normal
     assert matrix.dur(hub, "CUR_R2") == 0
@@ -761,3 +768,30 @@ def test_snapshot_does_not_share_mutable_state_and_reports_order_statuses():
     assert len(current["timeline"]) > len(prior["timeline"])
     state.timeline.clear()
     assert current["timeline"]
+
+
+def test_overlapping_traffic_uses_max_and_expires_independently(monkeypatch):
+    state, rb, start = _recovery_fixture()
+    state.sim_time_s = start + 90
+    settle_and_evaluate_simulation(state)
+    matrices = _capture_replanning_matrix(monkeypatch)
+    hub = state.settings.depot_id
+    first = trigger_disruption(state, rb, "traffic_congestion",
+                               {"area": "all", "multiplier": 1.5, "duration_min": 20})
+    reject_pending_proposal(state, first["proposal"]["proposal_id"])
+    normal = matrices[-1].dur("CUR_R1", hub)
+    second = trigger_disruption(state, rb, "traffic_congestion",
+                                {"area": "HSR", "multiplier": 3, "duration_min": 5})
+    assert state.effective_matrix.dur(hub, "E1") == 540
+    assert state.base_matrix.dur(hub, "E1") == 180
+    assert abs(matrices[-1].dur("CUR_R1", hub) - 2 * normal) <= 1
+    assert second["simulation"]["active_disruptions"]["traffic_multipliers"][0]["source"] == "dispatcher_simulation"
+    reject_pending_proposal(state, second["proposal"]["proposal_id"])
+    state.sim_time_s += 300
+    settle_and_evaluate_simulation(state)
+    assert state.effective_matrix.dur(hub, "E1") == 270
+    assert len(state.traffic_multipliers) == 1
+    state.sim_time_s += 900
+    settle_and_evaluate_simulation(state)
+    assert state.effective_matrix.dur(hub, "E1") == 180
+    assert not state.traffic_multipliers

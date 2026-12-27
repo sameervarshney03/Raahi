@@ -167,6 +167,20 @@ export default function BusinessImpactPage() {
         />
       </div>
 
+      {sel?.daily_order_volume !== undefined && (
+        <Card>
+          <CardHeader><CardTitle>Break-even delivery volume</CardTitle></CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <KpiCard label="Modeled orders / day" value={sel.daily_order_volume.toLocaleString("en-IN")} />
+              <KpiCard label="Recurring break-even" value={sel.recurring_break_even_orders_per_day == null ? "Not achievable" : sel.recurring_break_even_orders_per_day.toLocaleString("en-IN") + " orders/day"} sub="Covers subscription" />
+              <KpiCard label="Year-1 break-even" value={sel.first_year_break_even_orders_per_day == null ? "Not achievable" : sel.first_year_break_even_orders_per_day.toLocaleString("en-IN") + " orders/day"} sub="Covers subscription + setup" />
+            </div>
+            <p className="mt-3 text-xs text-slate-500">Calculated using the selected adoption rate, saving per order and operating calendar. These are modeled thresholds, not observed business results.</p>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Config Form + Scenario Comparison & Source Ledger */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
         <Card className="xl:col-span-5">

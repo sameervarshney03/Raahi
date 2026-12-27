@@ -792,6 +792,9 @@ export interface BusinessRoiCaseMetrics {
   net_annual_benefit_rs: number;
   first_year_net_benefit_rs: number;
   break_even_subscription_rs: number;
+  recurring_break_even_orders_per_day?: number | null;
+  first_year_break_even_orders_per_day?: number | null;
+  daily_order_volume?: number;
   payback_months: number | null;
   payback_note: string;
   roi_pct: number | null;

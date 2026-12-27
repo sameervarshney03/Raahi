@@ -30,3 +30,7 @@ After submission, develop and separately verify real operational data/roster int
 Before presenting a new release, resolve the currently blocked full Python-suite/Next-build/browser verification through an approved path; automatic execution review detected an unidentified outbound Visual Studio telemetry request. Do not bypass that review. Local feature commits also need an authorized push route; the existing Git credential helper cannot launch in this workspace. These are release checks, not claims that Raahi failed its focused tests.
 
 The focused offline end-to-end smoke test (`tests/test_end_to_end_smoke.py`) passed on December 27. It checks 60-order planning, risk review and confirmation, cost ledger reconciliation, CSV export/re-import, rider outcome persistence, and snapshot undo. It does not substitute for a browser rehearsal or full release suite.
+
+## Additional local demo enhancements
+
+Dispatcher-entered traffic assumptions, break-even daily order volume, and route workload review are now available locally. Traffic is simulated, workload review is advisory rather than automatic rebalancing, and ROI is modeled rather than observed. Include only after browser acceptance; no external providers or private identities are required. Real GPS remains omitted until physical phone acceptance.

@@ -45,6 +45,10 @@ def test_business_roi_calculations_and_edge_cases() -> None:
     assert sel["annual_gross_savings_rs"] == 3000000.0
     assert sel["net_annual_benefit_rs"] == 3000000.0 - 180000.0
     assert sel["break_even_subscription_rs"] == 250000.0
+    assert sel["recurring_break_even_orders_per_day"] == 60
+    assert sel["first_year_break_even_orders_per_day"] == 80
+    assert sel["daily_order_volume"] == 1000
+    assert pos["is_synthetic_projection"]  # missing custom cost/failure inputs use synthetic defaults
     assert abs(sel["payback_months"] - round(60000.0 / 235000.0, 2)) < 1e-6
     assert pos["scenarios"]["conservative"]["annual_gross_savings_rs"] < pos["scenarios"]["central"]["annual_gross_savings_rs"]
     assert pos["scenarios"]["optimistic"]["annual_gross_savings_rs"] > pos["scenarios"]["central"]["annual_gross_savings_rs"]
@@ -73,6 +77,8 @@ def test_business_roi_calculations_and_edge_cases() -> None:
     assert neg["selected"]["payback_months"] is None
     assert neg["selected"]["negative_or_zero_warning"]
     assert neg["selected"]["break_even_subscription_rs"] == 0.0
+    assert neg["selected"]["recurring_break_even_orders_per_day"] is None
+    assert neg["selected"]["first_year_break_even_orders_per_day"] is None
 
     # 3. Zero subscription and implementation cost -> ROI is cleanly None ("N/A")
     zero_cost = compute_business_roi(
@@ -97,6 +103,7 @@ def test_business_roi_calculations_and_edge_cases() -> None:
     )
     assert zero_cost["selected"]["roi_pct"] is None
     assert zero_cost["selected"]["payback_months"] == 0.0
+    assert zero_cost["selected"]["first_year_break_even_orders_per_day"] == 0
 
 
 def test_environmental_impact_never_invents_factors_and_reports_increases() -> None:

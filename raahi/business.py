@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from math import ceil
 from typing import Any, Literal
 
 from raahi.costs import build_per_order_ledger
@@ -109,8 +110,15 @@ def compute_business_roi(
             else current_s1_fail_pct
         )
         base_retry = req.retry_cost_rs if req.retry_cost_rs is not None else current_retry_cost_rs
-        src_label = "User-Supplied Custom Assumptions"
-        is_synthetic = False
+        uses_scenario_defaults = any(value is None for value in (
+            req.custom_saving_per_order_rs, req.current_cost_per_delivery_rs, req.current_failure_rate_pct,
+        ))
+        src_label = (
+            "Custom assumptions with unverified uploaded scenario defaults" if uses_scenario_defaults and is_custom_upload
+            else "Custom assumptions with synthetic scenario defaults" if uses_scenario_defaults
+            else "User-Supplied Custom Assumptions"
+        )
+        is_synthetic = uses_scenario_defaults and not is_custom_upload
 
     if req.current_cost_per_delivery_rs is not None and req.source_mode != "custom":
         base_cost_per_ord = req.current_cost_per_delivery_rs
@@ -146,6 +154,18 @@ def compute_business_roi(
             roi_note = f"{roi_pct:.1f}% Year-1 ROI"
 
         break_even_sub = round(monthly_sav, 2) if monthly_sav > 0 else 0.0
+        # Solve for whole orders/day at the exact (unrounded) adopted saving.
+        # Zero or negative savings cannot repay a positive fixed cost.
+        monthly_per_daily_order = eff_sav_per_ord * req.operating_days_per_month
+        annual_per_daily_order = monthly_per_daily_order * req.operating_months_per_year
+        recurring_break_even = (
+            ceil(req.monthly_subscription_rs / monthly_per_daily_order)
+            if monthly_per_daily_order > 0 else None
+        )
+        first_year_break_even = (
+            ceil(total_yr1_cost / annual_per_daily_order)
+            if annual_per_daily_order > 0 else None
+        )
         return {
             "adoption_pct": round(case_adoption_pct, 1),
             "realization_factor": case_realization,
@@ -158,6 +178,9 @@ def compute_business_roi(
             "net_annual_benefit_rs": round(net_annual_steady, 2),
             "first_year_net_benefit_rs": round(net_yr1, 2),
             "break_even_subscription_rs": break_even_sub,
+            "recurring_break_even_orders_per_day": recurring_break_even,
+            "first_year_break_even_orders_per_day": first_year_break_even,
+            "daily_order_volume": req.daily_order_volume,
             "payback_months": payback_months,
             "payback_note": payback_note,
             "roi_pct": roi_pct,

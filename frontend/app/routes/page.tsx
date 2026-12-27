@@ -14,6 +14,7 @@ import { api } from "@/lib/api";
 import { formatInr, getRiderColor } from "@/lib/utils";
 import type { GeoLayerType, JobStatus } from "@/types/raahi";
 import { RouteMap } from "@/components/RouteMap";
+import { reviewWorkload } from "@/lib/workload";
 import {
   Badge,
   Button,
@@ -80,6 +81,7 @@ export default function RoutePlannerPage() {
   const baselineRow = compare?.plans.find((p) => p.plan_key === "S1");
   const currentRow = compare?.plans.find((p) => p.plan_key === planKey);
 
+  const workload = reviewWorkload(geometry?.routes ?? []);
   const q = orderSearch.trim().toUpperCase();
 
   return (
@@ -190,6 +192,38 @@ export default function RoutePlannerPage() {
           </div>
         </Card>
       </div>
+
+      {workload && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Rider workload review · Plan {planKey}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {compare?.stale_plans && <p className="mb-2 text-xs text-amber-700">Plan is stale. Recalculate before using this review.</p>}
+            <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+              <div className="rounded bg-slate-50 p-2">Mean route time <strong className="block text-base">{workload.averageMin.toFixed(1)} min</strong></div>
+              <div className="rounded bg-slate-50 p-2">Longest route <strong className="block text-base">{workload.busiest ?? "None"}</strong></div>
+              <div className="rounded bg-slate-50 p-2">Longest-shortest spread <strong className="block text-base">{workload.spreadMin.toFixed(1)} min</strong></div>
+              <div className="rounded bg-slate-50 p-2">Riders without visits <strong className="block text-base">{workload.idleCount}</strong></div>
+            </div>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="text-left text-slate-500"><tr><th className="py-2">Rider</th><th>Route min</th><th>Visits</th><th>Parcels</th><th>Distance (km)</th><th>Peak load</th></tr></thead>
+                <tbody>
+                  {workload.rows.map(row => (
+                    <tr key={row.rider_id} className="border-t border-slate-100">
+                      <td className="py-2"><button type="button" className="font-semibold text-teal-700 underline" onClick={() => setSelectedRider(row.rider_id)}>{row.rider_id}</button></td>
+                      <td>{row.paid_min.toFixed(1)}</td><td>{row.stop_count}</td><td>{row.parcel_count}</td><td>{row.distance_km.toFixed(1)}</td>
+                      <td className={row.loadPct !== null && row.loadPct > 100 ? "font-semibold text-red-700" : ""}>{row.loadPct == null ? "Unknown" : row.loadPct.toFixed(0) + "%"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-2 text-xs text-slate-500">Review a rider by selecting their ID. Route time includes travel, waiting and service; it is not payroll. A spread alone does not justify transfers. Capacity, windows and custody still constrain replanning.</p>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Filters + Geographical Analytics Layer Controls */}
       <Card className="p-3">
