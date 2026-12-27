@@ -336,6 +336,13 @@ export interface RiskPredictionsResponse {
     estimated_route_delta_rs: number | null;
     fit_status: string;
     fit_reason: string;
+    alternatives?: Array<{
+      slot: string;
+      window: string;
+      probability: number;
+      status: string;
+      reason: string;
+    }>;
     top_factors: string[];
     confirmed: boolean;
   }>;

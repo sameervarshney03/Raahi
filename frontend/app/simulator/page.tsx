@@ -19,6 +19,7 @@ import {
   useScenarios,
 } from "@/hooks/useRaahi";
 import { api } from "@/lib/api";
+import { explainSavings } from "@/lib/savings";
 import { formatInr } from "@/lib/utils";
 import type { PaymentModel, RoutingProvider } from "@/types/raahi";
 import {
@@ -92,7 +93,11 @@ export default function CostSimulatorPage() {
     }
   };
 
-  const sav = compare?.headline_savings_primary;
+  const detail = compare && explainSavings(compare);
+  const sav = detail?.error
+    ? { suppressed: true, suppression_reason: detail.error, estimated_saving_total_rs: null,
+        estimated_saving_per_order_rs: null, saving_percent: null }
+    : compare?.headline_savings_primary;
   const chartData =
     compare?.plans.map((p) => ({
       plan: p.plan_key,
@@ -275,7 +280,7 @@ export default function CostSimulatorPage() {
           label="Total Estimated Saving"
           value={sav?.suppressed ? "—" : formatInr(sav?.estimated_saving_total_rs)}
           sub={`Saving %: ${sav?.saving_percent !== null && sav?.saving_percent !== undefined ? `${sav.saving_percent.toFixed(2)}%` : "—"}`}
-          tone="teal"
+          tone={sav?.suppressed ? "amber" : (sav?.estimated_saving_total_rs ?? 0) < 0 ? "red" : "teal"}
         />
         <KpiCard
           label="Payment Model Applied"
@@ -287,6 +292,26 @@ export default function CostSimulatorPage() {
           }
         />
       </div>
+
+      {detail?.rows && <Card>
+        <CardHeader><CardTitle>Where the cost changes � {compare?.primary_baseline} to D</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm">Across {detail.count} orders, Plan D costs {formatInr(Math.abs(detail.total))}
+            {detail.total < 0 ? " more" : detail.total > 0 ? " less" : " extra"}.
+            {" "}Distance changes by {(-detail.distance).toFixed(1)} km and expected failures by {(-detail.failures).toFixed(2)}.</p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-sm tabular-nums">
+              <thead><tr className="text-slate-500"><th className="text-left">Cost</th><th>{compare?.primary_baseline}</th><th>Plan D</th><th>Saving</th></tr></thead>
+              <tbody>{detail.rows.map(row => <tr key={row.label} className="border-t">
+                <th scope="row" className="py-2 text-left font-medium">{row.label}</th>
+                <td>{formatInr(row.before)}</td><td>{formatInr(row.after)}</td>
+                <td className={row.saving < 0 ? "text-red-700" : "text-teal-800"}>{formatInr(row.saving)}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+          <p className="text-xs text-slate-500">Negative savings indicate extra cost. Retry costs are estimates. Rounded components may differ from the total by a few paise.</p>
+        </CardContent>
+      </Card>}
 
       {/* Table + Component Chart */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">

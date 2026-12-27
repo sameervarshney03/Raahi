@@ -301,9 +301,19 @@ export default function FailurePredictionPage() {
                     </td>
                     <td className="px-3 py-2">
                       {q.suggested_slot ? (
-                        <span className="font-medium text-teal-800">
-                          Shift to {q.suggested_slot} ({q.suggested_window_ist})
-                        </span>
+                        <div className="min-w-40">
+                          <span className="font-medium">
+                            {q.confirmed ? "Keep confirmed time" : q.fit_status === "fits_route"
+                              ? "Offer " + q.suggested_slot + " (" + q.suggested_window_ist + ")" : "Keep current route"}
+                          </span>
+                          {!!q.alternatives?.length && <details className="mt-1">
+                            <summary className="cursor-pointer text-blue-800">Compare lower-risk slots</summary>
+                            {q.alternatives.map(option => <div key={option.slot} className="mt-2 border-t pt-1">
+                              <strong>{option.window} IST · {(option.probability * 100).toFixed(1)}% risk</strong>
+                              <p>{option.reason}</p>
+                            </div>)}
+                          </details>}
+                        </div>
                       ) : (
                         <span className="text-slate-400">No better slot</span>
                       )}
