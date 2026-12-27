@@ -1,4 +1,15 @@
-# Address pin review (Feature 4, first slice)
+# Offline address review (Feature 4)
+
+## Review and reuse
+
+In Orders, stage an anonymised order CSV and review the pins. Expand Address scores to see every order, lowest confidence first. Review similar labels within 15 m as possible duplicate entrances. A shared entrance can serve several legitimate orders. No automatic merge is performed.
+
+Completeness gives 25 points each for the complete flag, postal PIN, building reference and either floor or landmark. Optional fields stay optional. Confidence is a consistency checklist starting at 100, floored at zero. Subtract 60 for a near-zero placeholder, 25 each for incomplete details, conflicting buildings or conflicting PINs, and 10 each for nearby distinct entrances or similar labels. These weights are heuristics. A score of 100 does not verify a pin.
+
+After applying and reviewing a correction, choose **Save entrance pins to this device**. The JSON snapshot contains all reviewed pins, including unverified entries. It omits order IDs, floor and landmark references. Store it privately. Export the active CSV separately to retain all order-level edits.
+
+For a later CSV, review pins first, load the saved JSON and choose an order. Only exact entrance IDs with consistent matching PIN and building fields qualify. Blank fields match blanks, so check ID-only matches carefully. Conflicting saved coordinates suppress reuse. Preview fills the form only. Apply the correction to revalidate the staged CSV, then confirm the upload to plan. Clear the file to drop the loaded suggestions. Delete the downloaded copy when finished. Reuse is local to the browser and does not create a shared address book.
+
 
 The staged and active review views list every flagged order (up to the 200-order CSV limit) in a scrollable panel. A flagged row can select its order directly in the correction form. The active report is advisory; edits are made to a newly staged CSV and checked again before upload.
 

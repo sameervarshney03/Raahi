@@ -167,3 +167,24 @@ def test_existing_batch_survives_postal_code_schema_migration(tmp_path):
     reloaded = migrated.load_batch("B_NEW")
     assert reloaded is not None and {order.postal_code for order in reloaded[1]} == {"560102"}
     assert {order.building_ref for order in reloaded[1]} == {"BLDG_7"}
+
+
+def test_scores_and_duplicate_evidence_do_not_change_routing_identity():
+    first = replace(three_parcel_fixture_orders()[0], entrance_id="BLDG_01",
+                    postal_code="560102", building_ref="B1", floor_ref="F1", address_complete=1)
+    other = replace(first, entrance_id="Building_1", order_id="OTHER")
+    rows = review_address_pins([first, other])["items"]
+    assert rows[0]["possible_duplicate_ids"] == ["Building_1"]
+    assert rows[0]["confidence_score"] == 80
+    assert rows[0]["completeness_score"] == 100
+    assert rows[0]["entrance_id"] == "BLDG_01"
+    far = replace(other, lat=other.lat + 0.01)
+    assert not review_address_pins([first, far])["items"][0]["possible_duplicate_ids"]
+    sparse = replace(first, postal_code="", building_ref="", floor_ref="", landmark_ref="")
+    row = review_address_pins([sparse])["items"][0]
+    assert row["completeness_score"] == 25
+    assert row["confidence_score"] == 100 and row["confidence"] == "unverified_pin"
+    bad = replace(first, lat=0, lon=0, address_complete=0)
+    conflict = replace(bad, order_id="OTHER", postal_code="560103")
+    row = review_address_pins([bad, conflict])["items"][0]
+    assert row["confidence_score"] == 0 and sum(row["deductions"].values()) == 110

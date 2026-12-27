@@ -78,3 +78,38 @@ export function updateEntrancePinCsv(
   const csvCell = (value: string) => `"${value.replaceAll('"', '""')}"`;
   return [headers, ...revised].map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
+
+type Pin = Pick<AddressReferences, "postal_code" | "building_ref"> & {
+  entrance_id: string; lat: number; lon: number;
+};
+
+export function pinFile(items: Pin[]) {
+  const rows = items.map(({ entrance_id, postal_code, building_ref, lat, lon }) =>
+    ({ entrance_id, postal_code, building_ref, lat, lon }));
+  return JSON.stringify({ format: "raahi-pins-1", rows }, null, 2);
+}
+
+export function readPins(text: string): Pin[] {
+  const file = JSON.parse(text);
+  if (file?.format !== "raahi-pins-1" || !Array.isArray(file.rows) ||
+      !file.rows.length || file.rows.length > 200 || !file.rows.every((p: Pin) =>
+        p && typeof p.entrance_id === "string" && p.entrance_id.trim() &&
+        typeof p.postal_code === "string" && typeof p.building_ref === "string" &&
+        Number.isFinite(p.lat) && Math.abs(p.lat) <= 90 &&
+        Number.isFinite(p.lon) && Math.abs(p.lon) <= 180 &&
+        (Math.abs(p.lat) >= 0.0001 || Math.abs(p.lon) >= 0.0001))) {
+    throw new Error("Choose a valid Raahi pin file with up to 200 rows and no placeholder pins.");
+  }
+  return file.rows;
+}
+
+export function matchPin(saved: Pin[], current: Pin[], id: string) {
+  const source = saved.filter(p => p.entrance_id === id);
+  const target = current.filter(p => p.entrance_id === id);
+  if (!source.length || !target.length) return null;
+  const first = source[0];
+  if (source.some(p => p.lat !== first.lat || p.lon !== first.lon) ||
+      [...source, ...target].some(p => p.postal_code !== first.postal_code ||
+        p.building_ref !== first.building_ref)) return null;
+  return first;
+}

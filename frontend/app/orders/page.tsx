@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { parseCsvPreviewRows } from "@/lib/csvPreview";
-import { updateEntrancePinCsv } from "@/lib/addressCsv";
+import { matchPin, pinFile, readPins, updateEntrancePinCsv } from "@/lib/addressCsv";
 import { useHealth, useInvalidateAllRaahi } from "@/hooks/useRaahi";
 import type { AddressReview, CsvValidationSummary, DataQualityReport, OrderItem } from "@/types/raahi";
 import {
@@ -65,6 +65,46 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function AddressScores({ report }: { report: AddressReview }) {
+  const [message, setMessage] = useState("");
+  if (!report.items.every(row => row.deductions && row.missing_details && row.possible_duplicate_ids)) {
+    return <p>Address scores require the updated Raahi API. The existing pin review is still available.</p>;
+  }
+  function download() {
+    try {
+      const text = pinFile(report.items);
+      readPins(text);
+      const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "raahi-pins.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMessage("Keep this file private. It contains entrance coordinates and references.");
+    } catch {
+      setMessage("Correct placeholder coordinates before saving pins.");
+    }
+  }
+  return <div className="space-y-2 border-t border-amber-200 py-2">
+    <details>
+      <summary className="cursor-pointer font-semibold">Address scores for all {report.total_orders} orders</summary>
+      <p className="my-2">Completeness counts four fields equally, including optional references. Confidence starts at 100 and subtracts the warnings shown below. Neither score verifies a location or predicts delivery success.</p>
+      <ol className="max-h-60 overflow-auto divide-y divide-amber-200">
+        {[...report.items].sort((a,b) => a.confidence_score - b.confidence_score).map(row =>
+          <li key={row.order_id} className="py-2">
+            <strong>{row.order_id} / {row.entrance_id}</strong> · Completeness {row.completeness_score}/100 · Confidence {row.confidence_score}/100
+            {row.missing_details.length > 0 && <p>Missing: {row.missing_details.join(", ")}</p>}
+            <p>{Object.entries(row.deductions).map(([name, value]) => name + " (-" + value + ")").join(" · ") || "No conflicts detected. Pin unverified."}</p>
+            {row.possible_duplicate_ids.length > 0 && <p>Check possible duplicate: {row.possible_duplicate_ids.join(", ")}</p>}
+          </li>)}
+      </ol>
+    </details>
+    <button type="button" className="underline font-medium" onClick={download}>Save entrance pins to this device</button>
+    <p>Save after reviewing corrections. The file includes precise coordinates, entrance IDs, PINs and building references. Keep it private.</p>
+    {message && <p role="status">{message}</p>}
+  </div>;
 }
 
 export default function OrdersPage() {
@@ -119,6 +159,12 @@ export default function OrdersPage() {
     queryFn: api.activeAddressReview,
     enabled: isCustomDataset && health.data?.status === "ok",
   });
+  const [savedPins, setSavedPins] = useState<ReturnType<typeof readPins>>([]);
+  const [pinFileError, setPinFileError] = useState("");
+  const selectedPin = addressReview?.items.find(row => row.order_id === correctionOrderId);
+  const suggestion = selectedPin && addressReview && selectedPin.entrance_id === correctionEntranceId &&
+    selectedPin.building_ref === correctionBuildingRef && selectedPin.postal_code === correctionPostalCode
+    ? matchPin(savedPins, addressReview.items, selectedPin.entrance_id) : null;
   const selectCorrectionOrder = (orderId: string, scroll = false) => {
     const item = addressReview?.items.find((entry) => entry.order_id === orderId);
     setCorrectionOrderId(orderId);
@@ -648,6 +694,7 @@ export default function OrdersPage() {
                 <div className="space-y-2 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950" data-testid="address-review">
                   <p className="font-medium">Address review: {addressReview.needs_review} of {addressReview.total_orders} orders need a pin or entrance check.</p>
                   <p>{addressReview.basis}</p>
+                  <AddressScores report={addressReview} />
                   {addressReview.needs_review > 0 && <details open>
                     <summary className="cursor-pointer font-medium">Review all {addressReview.needs_review} flagged orders</summary>
                     <div className="mt-1 max-h-64 space-y-1 overflow-y-auto">
@@ -666,6 +713,36 @@ export default function OrdersPage() {
                   </details>}
                   <div ref={correctionFormRef} className="space-y-2 border-t border-amber-200 pt-2">
                       <p className="font-medium">Correct an entrance or pin in the staged CSV</p>
+                      <label className="block">Reuse a saved Raahi pin file locally
+                        <input type="file" accept=".json" className="block my-1" onChange={async event => {
+                          const file = event.target.files?.[0];
+                          event.target.value = "";
+                          setSavedPins([]);
+                          setPinFileError("");
+                          if (!file) return;
+                          try {
+                            if (file.size > MAX_CSV_BYTES) throw new Error();
+                            setSavedPins(readPins(await file.text()));
+                          } catch {
+                            setPinFileError("Choose a valid Raahi pin JSON file under 2 MB.");
+                          }
+                        }} />
+                      </label>
+                      {pinFileError && <p role="alert">{pinFileError}</p>}
+                      {savedPins.length > 0 && <div className="rounded bg-white p-2">
+                        <button type="button" className="float-right underline" onClick={() => setSavedPins([])}>Clear file</button>
+                        {!selectedPin ? "Select an order to compare saved pins." : !suggestion ?
+                          "No unambiguous match for this entrance, PIN and building." :
+                          <div>Saved pin for {suggestion.entrance_id}: {suggestion.lat}, {suggestion.lon}.
+                            {!suggestion.postal_code && !suggestion.building_ref && " ID only. Check that the same code still refers to this entrance."}
+                            <button type="button" className="block underline" disabled={applyingPin || uploading}
+                              onClick={() => {
+                                setCorrectionLat(String(suggestion.lat));
+                                setCorrectionLon(String(suggestion.lon));
+                                setConfirmDetails(false);
+                              }}>Preview saved coordinates in form</button>
+                          </div>}
+                      </div>}
                       <p>If the entrance ID stays the same, coordinates change for every order at that entrance. Changing the ID moves only the selected order and its pin. Check the physical entrance first. Your local file stays unchanged; export the active CSV after upload to keep corrections.</p>
                       <div className="flex flex-wrap items-end gap-2">
                         <label>Order
@@ -816,6 +893,7 @@ export default function OrdersPage() {
       {!stagedCsv && isCustomDataset && displayedAddressReview && (
         <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
           <p>Active batch: {displayedAddressReview.needs_review} of {displayedAddressReview.total_orders} addresses flagged for manual review. The other {displayedAddressReview.unverified_pins} pins have not been verified by a person or geocoder either.</p>
+          <AddressScores report={displayedAddressReview} />
           {displayedAddressReview.needs_review > 0 && (
             <details className="mt-2">
               <summary className="cursor-pointer font-medium">View flagged orders and reasons</summary>

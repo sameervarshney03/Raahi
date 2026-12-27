@@ -119,6 +119,30 @@ def review_address_pins(orders: Iterable[Order]) -> dict[str, Any]:
         possible_typos = sorted(typos[order.entrance_id])
         if possible_typos:
             reasons.append("Other entrance IDs differ by one letter in a long label token; check spelling and physical identity before planning.")
+        duplicates = sorted(neighbours[order.entrance_id] &
+                            (aliases[order.entrance_id] | typos[order.entrance_id]))
+        if duplicates:
+            reasons.append("Possible duplicate entrance: similar labels and pins within 15 m. Check before combining stops.")
+        # Count correlated label and distance warnings only once per check.
+        missing = [name for name, present in (
+            ("complete details flag", order.address_complete),
+            ("postal PIN", order.postal_code),
+            ("building reference", order.building_ref),
+            ("floor or landmark reference", order.floor_ref or order.landmark_ref),
+        ) if not present]
+        deductions = {}
+        if not order.address_complete:
+            deductions["Incomplete details"] = 25
+        if abs(order.lat) < 0.0001 and abs(order.lon) < 0.0001:
+            deductions["Placeholder coordinates"] = 60
+        if len(postals_by_entrance[order.entrance_id]) > 1:
+            deductions["Conflicting PINs"] = 25
+        if len(buildings_by_entrance[order.entrance_id]) > 1:
+            deductions["Conflicting buildings"] = 25
+        if nearby:
+            deductions["Nearby entrance"] = 10
+        if possible_aliases or possible_typos:
+            deductions["Similar label"] = 10
         # This is an evidence label, not a calibrated probability or geocoder match.
         confidence = "needs_review" if reasons else "unverified_pin"
         reviews.append({
@@ -131,6 +155,11 @@ def review_address_pins(orders: Iterable[Order]) -> dict[str, Any]:
             "floor_ref": order.floor_ref,
             "landmark_ref": order.landmark_ref,
             "confidence": confidence,
+            "completeness_score": 100 - 25 * len(missing),
+            "missing_details": missing,
+            "confidence_score": max(0, 100 - sum(deductions.values())),
+            "deductions": deductions,
+            "possible_duplicate_ids": duplicates,
             "reasons": reasons,
             "nearby_entrance_ids": nearby,
             "possible_alias_ids": possible_aliases,

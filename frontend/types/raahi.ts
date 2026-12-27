@@ -94,6 +94,11 @@ export interface AddressReview {
     lat: number;
     lon: number;
     confidence: "needs_review" | "unverified_pin";
+    completeness_score: number;
+    missing_details: string[];
+    confidence_score: number;
+    deductions: Record<string, number>;
+    possible_duplicate_ids: string[];
     reasons: string[];
     nearby_entrance_ids: string[];
     possible_alias_ids: string[];

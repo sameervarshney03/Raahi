@@ -46,3 +46,21 @@ test("address references and postal PIN update only the selected order", () => {
     building_ref: "someone@example.com",
   }), /pseudonymous code/);
 });
+
+import { pinFile, readPins, matchPin } from "./addressCsv.ts";
+
+test("saved pins omit order data and only suggest unambiguous matches", () => {
+  const row = { entrance_id:"E1", postal_code:"560102", building_ref:"B1", lat:12.5, lon:77.5 };
+  const pins = readPins(pinFile([{...row, order_id:"private", floor_ref:"F1"}]));
+  assert.deepEqual(pins, [row]);
+  const current = [{...row, lat:12}];
+  assert.equal(matchPin(pins, current, "E1").lat, 12.5);
+  assert.equal(current[0].lat, 12);
+  assert.equal(matchPin(pins, current, "E01"), null);
+  assert.equal(matchPin([...pins,...current], current, "E1"), null);
+  for (const field of ["postal_code","building_ref"]) {
+    assert.equal(matchPin(pins, [...current,{...row,[field]:""}], "E1"), null);
+  }
+  for (const lat of [null, "12", 91]) assert.throws(() => readPins(pinFile([{...row,lat}])));
+  assert.throws(() => readPins(pinFile([{...row,lat:0,lon:0}])));
+});
