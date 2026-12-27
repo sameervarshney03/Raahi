@@ -60,6 +60,7 @@ from raahi.business import (
     build_geographical_analytics,
     build_upload_data_quality_report,
     compute_business_roi,
+    plan_comparison_issue,
 )
 from raahi.live.customer_portal import (
     build_customer_portal_view,
@@ -1232,7 +1233,7 @@ class RaahiService:
             bench_sav_ord = (float(s1_row["total_mean_rs"]) - float(d_row["total_mean_rs"])) / 60.0
             bench_fail_pct = (float(s1_row["exp_fail_mean"]) / 60.0) * 100.0
 
-            return compute_business_roi(
+            report = compute_business_roi(
                 req=req_data,
                 current_s1_cost_rs=bd_s1.expected_total_rs,
                 current_d_cost_rs=bd_d.expected_total_rs,
@@ -1247,6 +1248,23 @@ class RaahiService:
                 benchmark_fail_pct=bench_fail_pct,
                 is_custom_upload=(ctx["meta"].get("source_label") == "csv_upload"),
             )
+            issue = plan_comparison_issue(orders, plans["S1"], plans["D"], ctx["stale_plans"])
+            if issue:
+                uses_current_saving = req_data.source_mode == "current_scenario" or (
+                    req_data.source_mode == "custom" and req_data.custom_saving_per_order_rs is None
+                )
+                if uses_current_saving:
+                    report["projection_unavailable_reason"] = issue
+                    report["selected"] = None
+                    report["scenarios"] = None
+                    report["assumptions"] = [
+                        item for item in report["assumptions"]
+                        if item["parameter"] != "Raw Benchmark Saving / Order"
+                    ]
+                if req_data.env_enabled:
+                    report["environmental"]["enabled"] = False
+                    report["environmental"]["reason"] = issue
+            return report
 
     def get_geo_analytics(
         self,

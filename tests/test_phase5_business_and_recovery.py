@@ -192,9 +192,34 @@ def test_api_phase5_roi_geo_templates_and_upload_data_quality(tmp_path: Path) ->
         )
         assert roi_post.status_code == 200 and roi_post.json()["selected"]["daily_savings_rs"] > 0
 
+        # A stale scenario must not show lower cost as a valid projection.
+        batch = client.get("/api/v1/scenarios").json()["active_batch_id"]
+        assert client.patch(f"/api/v1/scenarios/{batch}/settings", json={"travel_rate_per_km": 6.0}).status_code == 200
+        stale = client.get("/api/v1/business/roi").json()
+        assert stale["selected"] is None and stale["scenarios"] is None
+        assert "Recalculate" in stale["projection_unavailable_reason"]
+        custom = client.post("/api/v1/business/roi", json={"source_mode": "custom", "custom_saving_per_order_rs": 5}).json()
+        assert custom["selected"]["effective_saving_per_order_rs"] == 5
+
         # 4. Data quality report on real CSV upload
         csv_bytes = Path("data/demo/three_parcel_fixture.csv").read_bytes()
         up = client.post("/api/v1/orders/upload", files={"file": ("client_real_batch.csv", csv_bytes, "text/csv")})
         assert up.status_code == 200
         dq = up.json()["data_quality_report"]
         assert dq["row_count"] == 3 and "User-Uploaded CSV" in dq["data_origin"]
+
+
+def test_roi_comparison_rejects_wrong_or_duplicate_coverage():
+    from types import SimpleNamespace
+    from raahi.business import plan_comparison_issue
+    from raahi.fixtures import three_parcel_fixture_orders
+
+    orders = three_parcel_fixture_orders()
+    expected = [order.order_id for order in orders]
+    baseline = SimpleNamespace(is_complete=True, is_feasible=True, assigned_order_ids=expected)
+    assert plan_comparison_issue(orders, baseline, baseline, False) is None
+    for ids in (expected[:-1], expected[:-1] + [expected[0]], expected[:-1] + ["wrong-order"]):
+        proposed = SimpleNamespace(is_complete=True, is_feasible=True, assigned_order_ids=ids)
+        assert "same complete batch" in plan_comparison_issue(orders, baseline, proposed, False)
+    infeasible = SimpleNamespace(is_complete=True, is_feasible=False, assigned_order_ids=expected)
+    assert "same complete batch" in plan_comparison_issue(orders, baseline, infeasible, False)

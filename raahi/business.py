@@ -47,6 +47,20 @@ def _scenario_multiplier(preset: RoiPreset) -> tuple[float, float, str]:
     return 100.0, 1.0, "Central (100% adoption, 1.0x benchmark realization)"
 
 
+def plan_comparison_issue(orders: list[Order], baseline: PlanResult, proposed: PlanResult, stale: bool) -> str | None:
+    """Savings and distance comparisons require the same complete, feasible batch."""
+    if stale:
+        return "Recalculate routes before projecting savings from the current scenario."
+    expected = {order.order_id for order in orders}
+    if not expected or len(expected) != len(orders):
+        return "A nonempty batch with unique order IDs is required."
+    for plan in (baseline, proposed):
+        ids = plan.assigned_order_ids
+        if not plan.is_complete or not plan.is_feasible or len(ids) != len(expected) or set(ids) != expected:
+            return "Both S1 and D must feasibly serve the same complete batch before projecting savings."
+    return None
+
+
 def compute_business_roi(
     req: BusinessRoiRequestData,
     current_s1_cost_rs: float,

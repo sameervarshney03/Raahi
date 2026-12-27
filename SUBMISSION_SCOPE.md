@@ -34,3 +34,5 @@ The focused offline end-to-end smoke test (`tests/test_end_to_end_smoke.py`) pas
 ## Additional local demo enhancements
 
 Dispatcher-entered traffic assumptions, break-even daily order volume, and route workload review are now available locally. Traffic is simulated, workload review is advisory rather than automatic rebalancing, and ROI is modeled rather than observed. Include only after browser acceptance; no external providers or private identities are required. Real GPS remains omitted until physical phone acceptance.
+
+Latest focused release checks: 54 recovery tests, 5 business/ROI API and calculation tests, 22 frontend helper tests, sample CSV upload/reset, offline end-to-end smoke, TypeScript and modified-file lint passed. Production build and complete browser rehearsal remain unverified.

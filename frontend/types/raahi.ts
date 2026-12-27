@@ -836,12 +836,13 @@ export interface BusinessRoiResponse {
   scenario_preset: "conservative" | "central" | "optimistic";
   is_synthetic_projection: boolean;
   disclaimer: string;
-  selected: BusinessRoiCaseMetrics;
+  projection_unavailable_reason?: string;
+  selected: BusinessRoiCaseMetrics | null;
   scenarios: {
     conservative: BusinessRoiCaseMetrics;
     central: BusinessRoiCaseMetrics;
     optimistic: BusinessRoiCaseMetrics;
-  };
+  } | null;
   assumptions: Array<{ parameter: string; value: string; origin: string }>;
   environmental: EnvironmentalReport;
 }

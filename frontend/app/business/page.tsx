@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { TrendingUp, Leaf, AlertTriangle, Calculator, Info } from "lucide-react";
 import { useBusinessRoi } from "@/hooks/useRaahi";
 import { api, ApiError } from "@/lib/api";
@@ -45,12 +45,6 @@ export default function BusinessImpactPage() {
   const [factorUnit, setFactorUnit] = useState("kg CO2e / km");
   const [tailpipeFactor, setTailpipeFactor] = useState("");
   const [wtwFactor, setWtwFactor] = useState("");
-
-  useEffect(() => {
-    if (initialData && !roi) {
-      setRoi(initialData);
-    }
-  }, [initialData, roi]);
 
   const active = roi ?? initialData;
 
@@ -127,8 +121,14 @@ export default function BusinessImpactPage() {
         </div>
       )}
 
+      {active?.projection_unavailable_reason && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <strong>Current projection unavailable.</strong> {active.projection_unavailable_reason} Use the historical synthetic benchmark or enter an explicit custom saving instead.
+        </div>
+      )}
+
       {/* Headline KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      {sel && <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <KpiCard
           label="Est. Daily Savings"
           value={formatInr(sel?.daily_savings_rs)}
@@ -165,7 +165,7 @@ export default function BusinessImpactPage() {
           sub={sel?.roi_note}
           tone={(sel?.roi_pct ?? 0) > 0 ? "teal" : "amber"}
         />
-      </div>
+      </div>}
 
       {sel?.daily_order_volume !== undefined && (
         <Card>
@@ -447,7 +447,7 @@ export default function BusinessImpactPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100 tabular-nums">
                   {(["conservative", "central", "optimistic"] as const).map((k) => {
-                    const row = active?.scenarios[k];
+                    const row = active?.scenarios?.[k];
                     if (!row) return null;
                     return (
                       <tr key={k} className={scenarioPreset === k ? "bg-teal-50/50 font-medium" : ""}>

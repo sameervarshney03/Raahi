@@ -12,11 +12,11 @@ This file tracks the original 14-feature roadmap. A feature is complete only aft
 | 6. Cost and savings calculation | Critical | LOCAL IMPLEMENTATION | Cost Simulator reconciles baseline and D by category, with coverage and stale-plan checks. Browser acceptance pending. | Two savings tests and TypeScript passed. | Feature branch |
 | 7. Slot recommendations | High value | LOCAL IMPLEMENTATION | Risk review compares lower-risk options, prioritizes feasible windows and explains conflicts. Browser acceptance pending. | Six planning/smoke tests, three prevention tests and TypeScript passed. | Feature branch |
 | 8. Business dashboard | High value | OVERVIEW IMPLEMENTED | Overview links route exceptions, pending checks and reconciled savings to operational views. Browser acceptance pending. | Shared calculation tests and TypeScript. | Feature branch |
-| 9. Traffic integration | High value | NOT STARTED | Finish 2–4 first. | Not run. | None |
+| 9. Traffic integration | High value | SIMULATED WORKFLOW VERIFIED LOCALLY | Dispatcher-entered congestion affects route proposals; strongest overlapping multiplier applies once; independently expiring zones restore the effective matrix. Active zones and expiry shown in Live Operations. No external traffic provider; browser check pending. | 54 recovery tests, TypeScript and focused lint passed. | Feature branch |
 | 10. Authentication and role access | High value | NOT STARTED | GPS has narrow role credentials; the rest of the private application needs backend-enforced access control before handling real identities/addresses. | Not run for this feature. | None |
-| 11. Business ROI | Innovation | NOT STARTED | Finish 2–4 first; existing ROI implementation retained. | Not run for this feature. | None |
+| 11. Business ROI | Innovation | LOCAL PROJECTION IMPLEMENTED | Sensitivity, payback, recurring and first-year order-volume thresholds; synthetic defaults labeled. Stale, incomplete or infeasible current-plan comparisons suppressed. Browser check pending; not observed business results. | 5 Phase 5 API/calculation and coverage tests, sample CSV upload/reset regression, TypeScript and focused lint passed. | Feature branch |
 | 12. Collection points | Innovation | NOT STARTED | Finish 2–4 first. | Not run. | None |
-| 13. Workload balancing | Innovation | NOT STARTED | Finish 2–4 first. | Not run. | None |
+| 13. Workload balancing | Innovation | ADVISORY REVIEW IMPLEMENTED | Route Planner compares route time, visits, parcels, peak load and idle riders with rider drill-down. Automatic redistribution and real rider constraints remain backlog; browser check pending. | 22 frontend helper tests (including 2 workload checks), TypeScript and focused lint passed. | Feature branch |
 | 14. Walking and parking | Innovation | NOT STARTED | Finish 2–4 first and obtain trustworthy geographic data. | Not run. | None |
 
 ## Current verification gate
