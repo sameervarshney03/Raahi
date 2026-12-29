@@ -124,8 +124,10 @@ def three_parcel_fixture_orders() -> list[Order]:
     ]
 
 
-def generate_demo_orders(seed: int = FIXTURE_SEED) -> list[Order]:
-    """Generate the feasible 60-parcel Bengaluru demo batch (includes E17 A101-A103)."""
+def generate_demo_orders(seed: int = FIXTURE_SEED, order_count: int = 60) -> list[Order]:
+    """Generate a deterministic Bengaluru batch; the original 60-order fixture is unchanged."""
+    if not 20 <= order_count <= 100:
+        raise ValueError("Demo order count must be between 20 and 100.")
     rng = np.random.default_rng(seed)
     orders: list[Order] = three_parcel_fixture_orders()
 
@@ -185,9 +187,10 @@ def generate_demo_orders(seed: int = FIXTURE_SEED) -> list[Order]:
     # Ensure shared-entrance subsets share overlapping windows in deterministic bands
     entrance_band_cache: dict[str, int] = {}
 
-    for idx in range(4, 61):
+    for idx in range(4, order_count + 1):
         order_id = f"A{100 + idx}"
-        eid = shared_pool[idx - 4]
+        pool_index = idx - 4
+        eid = shared_pool[pool_index] if pool_index < len(shared_pool) else other_entrances[pool_index % len(other_entrances)]
         lat, lon, default_atype = entrance_lookup[eid]
 
         # Small realistic variation: mostly entrance's primary type

@@ -33,3 +33,10 @@ Launch both servers from Windows PowerShell (`e:\lastmile`):
 3. Inspect the **Proposed Route Reoptimisation** & **Service Recovery Economics** card (`9/13` rescued = `69.2%`, immediate op. spend vs adjustable future retry cost, operational exception for `4` unplaceable parcels) + **Decision Explanation**, then **Accept Revised Plan**.
 4. Open a **Customer Portal** link (`/customer/track/[token]`) on mobile (`390 px`), add a landmark, authorize security desk, and verify the incoming request lands on `/live` without exposing other customers' orders.
 5. Finish on mobile **Rider View (`/rider`)** and click **Reset Demo State** when done.
+
+## Submission demo workflow (updated)
+
+- **Overview:** Reset demo returns to the original seed-42, 60-order batch. Customize demo creates a separate synthetic batch with 20–100 orders and an integer seed from 0 to 999999. Repeating seed and count reproduces orders; custom configurations use offline estimated routing and the same four-rider fleet, so some larger batches may contain unassigned parcels. No new historical ML training data is created by changing the order seed.
+- **Live Operations:** Start/pause/resume the simulation, pause to step through the next delivery event, and restart to clear simulated progress for the active batch. The guided demo uses the original fixture and follows its scripted steps. Disruption controls inject synthetic events, not real traffic reports.
+- **Customer requests:** Search by order ID, select any order from the current batch, and open its tracking link. Old batch tokens cannot view or modify orders in the current batch.
+- **Advanced tools:** Delivery alternatives, Benchmarks & ML and private GPS (when enabled) remain accessible in the navigation's Advanced tools section. Model calibration and routing settings are under Advanced routing and risk settings on the Cost Simulator.

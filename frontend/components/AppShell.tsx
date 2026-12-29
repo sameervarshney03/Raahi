@@ -33,12 +33,12 @@ const NAV_ITEMS = [
   { href: "/orders", label: "Orders", icon: Package },
   { href: "/risk", label: "Failure Prediction", icon: ShieldAlert },
   { href: "/consolidation", label: "Consolidation", icon: Layers },
-  { href: "/alternatives", label: "Delivery Alternatives", icon: MapPin },
+  { advanced: true, href: "/alternatives", label: "Delivery Alternatives", icon: MapPin },
   { href: "/simulator", label: "Cost Simulator", icon: Calculator },
   { href: "/business", label: "Business Impact", icon: TrendingUp },
   { href: "/rider", label: "Rider View", icon: Smartphone },
-  { href: "/gps/dispatcher", label: "Real Rider GPS", icon: MapPin },
-  { href: "/benchmarks", label: "Benchmarks & ML", icon: BarChart3 },
+  { advanced: true, href: "/gps/dispatcher", label: "Real Rider GPS", icon: MapPin },
+  { advanced: true, href: "/benchmarks", label: "Benchmarks & ML", icon: BarChart3 },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -77,6 +77,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     ? `Custom Dataset · ${activeOrderCount} orders · IST`
     : `Synthetic Data · ${activeOrderCount} orders · IST`;
 
+  const visibleItems = NAV_ITEMS.filter(item => item.href !== "/gps/dispatcher" || health?.gps_available);
+  const renderNavigation = (mobile = false) => {
+    const renderLink = (item: typeof NAV_ITEMS[number]) => {
+      const active = pathname === item.href;
+      const Icon = item.icon;
+      return (
+        <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined}
+          onClick={mobile ? () => setMobileOpen(false) : undefined}
+          className={cn("flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+            active ? "bg-teal-700 text-white" : "text-slate-300 hover:bg-slate-800/70 hover:text-white")}>
+          <Icon className="h-4 w-4 shrink-0" />
+          <span>{item.label}</span>
+        </Link>
+      );
+    };
+    const advanced = visibleItems.filter(item => item.advanced);
+    return <>
+      {visibleItems.filter(item => !item.advanced).map(renderLink)}
+      <details open={advanced.some(item => item.href === pathname) || undefined} className="mt-3 border-t border-slate-700 pt-2">
+        <summary className="cursor-pointer rounded-md px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800">Advanced tools</summary>
+        <div className="pt-1 space-y-0.5">{advanced.map(renderLink)}</div>
+      </details>
+    </>;
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
       {/* Desktop Deep Navy Sidebar */}
@@ -94,25 +119,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="flex-1 space-y-0.5 px-2.5 py-3 overflow-y-auto">
-          {NAV_ITEMS.filter((item) => item.href !== "/gps/dispatcher" || health?.gps_available).map((item) => {
-            const active = pathname === item.href;
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={cn(
-                  "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-                  active
-                    ? "bg-teal-700 text-white"
-                    : "text-slate-300 hover:bg-slate-800/70 hover:text-white"
-                )}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
+          {renderNavigation()}
         </nav>
 
         <div className="border-t border-slate-800/80 p-3 text-xs text-slate-400 space-y-1.5">
@@ -161,27 +168,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <nav className="flex-1 space-y-1 p-3">
-              {NAV_ITEMS.filter((item) => item.href !== "/gps/dispatcher" || health?.gps_available).map((item) => {
-                const active = pathname === item.href;
-                const Icon = item.icon;
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={() => setMobileOpen(false)}
-                    className={cn(
-                      "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium",
-                      active
-                        ? "bg-teal-700 text-white"
-                        : "text-slate-300 hover:bg-slate-800"
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span>{item.label}</span>
-                  </Link>
-                );
-              })}
+            <nav className="flex-1 space-y-1 p-3 overflow-y-auto">
+              {renderNavigation(true)}
             </nav>
           </aside>
         </div>

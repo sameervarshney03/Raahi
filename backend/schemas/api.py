@@ -57,7 +57,8 @@ class ScenarioSettingsPatch(BaseModel):
 
 class DemoLoadRequest(BaseModel):
     fixture: Literal["demo60", "three_parcel", "stress"] = "demo60"
-    seed: int = 42
+    seed: int = Field(default=42, ge=0, le=999999, strict=True)
+    order_count: int | None = Field(default=None, ge=20, le=100, strict=True)
 
 
 class CreateScenarioRequest(BaseModel):
