@@ -18,6 +18,23 @@ def test_configurable_fixture_is_deterministic_and_valid(count):
     assert parsed == orders
 
 
+def test_invalid_custom_demo_requests_leave_active_batch_unchanged(tmp_path, monkeypatch):
+    # Separate app instance from the multi-step workflow: the public rate limiter
+    # counts every expensive POST (including validation errors) across sessions.
+    monkeypatch.setenv("RAAHI_PUBLIC_DEMO", "1")
+    with TestClient(create_app(db_path=tmp_path / "invalid.sqlite3")) as client:
+        headers = {"X-Raahi-Session": "a" * 32}
+        before = client.get("/api/v1/health", headers=headers).json()
+        for invalid in ({"seed": -1}, {"seed": 1000000}, {"order_count": 19},
+                        {"order_count": 101}, {"order_count": 20.5},
+                        {"fixture": "stress", "order_count": 60}):
+            response = client.post("/api/v1/demo/load", json=invalid, headers=headers)
+            assert response.status_code == 422, response.text
+        after = client.get("/api/v1/health", headers=headers).json()
+        assert after["active_batch_id"] == before["active_batch_id"]
+        assert after["order_count"] == before["order_count"] == 60
+
+
 def test_custom_demo_updates_plans_simulation_and_tracking(tmp_path, monkeypatch):
     monkeypatch.setenv("RAAHI_PUBLIC_DEMO", "1")
     with TestClient(create_app(db_path=tmp_path / "demo.sqlite3")) as client:
@@ -29,10 +46,6 @@ def test_custom_demo_updates_plans_simulation_and_tracking(tmp_path, monkeypatch
             return result.json()
         original = get("customer/tokens")
         assert len(original["tokens"]) == 60
-        for invalid in ({"seed": -1}, {"seed": 1000000}, {"order_count": 19},
-                        {"order_count": 101}, {"order_count": 20.5},
-                        {"fixture": "stress", "order_count": 60}):
-            assert client.post("/api/v1/demo/load", json=invalid, headers=headers).status_code == 422
         assert get("health")["order_count"] == 60
         for count, seed in [(100, 42), (20, 73)]:
             response = client.post("/api/v1/demo/load", json={"seed": seed, "order_count": count}, headers=headers)
