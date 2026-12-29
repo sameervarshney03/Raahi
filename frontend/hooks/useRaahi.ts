@@ -17,6 +17,7 @@ export function useHealth() {
     retry: 1,
     retryDelay: 5_000,
     staleTime: 60_000,
+    refetchInterval: (query) => query.state.status === "error" ? 15_000 : 60_000,
     refetchOnWindowFocus: true,
   });
 }

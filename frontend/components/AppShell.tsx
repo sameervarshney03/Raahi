@@ -33,9 +33,11 @@ const NAV_ITEMS = [
   { href: "/orders", label: "Orders", icon: Package },
   { href: "/risk", label: "Failure Prediction", icon: ShieldAlert },
   { href: "/consolidation", label: "Consolidation", icon: Layers },
+  { href: "/alternatives", label: "Delivery Alternatives", icon: MapPin },
   { href: "/simulator", label: "Cost Simulator", icon: Calculator },
   { href: "/business", label: "Business Impact", icon: TrendingUp },
   { href: "/rider", label: "Rider View", icon: Smartphone },
+  { href: "/gps/dispatcher", label: "Real Rider GPS", icon: MapPin },
   { href: "/benchmarks", label: "Benchmarks & ML", icon: BarChart3 },
 ];
 
@@ -43,7 +45,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const isCustomerRoute = pathname?.startsWith("/customer") ?? false;
+  const isStandaloneRoute = pathname?.startsWith("/customer") || pathname?.startsWith("/rider/gps") || pathname?.startsWith("/gps/");
   const { data: health, isError: apiError, isPending: healthPending, isFetching: healthFetching, error: healthError, refetch: retryHealth } = useHealth();
   const { data: scenarios } = useScenarios();
   const invalidate = useInvalidateAllRaahi();
@@ -54,7 +56,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("raahi-api-unavailable", checkAfterFailure);
   }, [healthFetching, retryHealth]);
 
-  if (isCustomerRoute) {
+  if (isStandaloneRoute) {
     return <>{children}</>;
   }
 
@@ -92,7 +94,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="flex-1 space-y-0.5 px-2.5 py-3 overflow-y-auto">
-          {NAV_ITEMS.map((item) => {
+          {NAV_ITEMS.filter((item) => item.href !== "/gps/dispatcher" || health?.gps_available).map((item) => {
             const active = pathname === item.href;
             const Icon = item.icon;
             return (
@@ -160,7 +162,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
             <nav className="flex-1 space-y-1 p-3">
-              {NAV_ITEMS.map((item) => {
+              {NAV_ITEMS.filter((item) => item.href !== "/gps/dispatcher" || health?.gps_available).map((item) => {
                 const active = pathname === item.href;
                 const Icon = item.icon;
                 return (

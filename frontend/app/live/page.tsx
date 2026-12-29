@@ -74,6 +74,17 @@ export default function LiveOperationsPage() {
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [selectedRider, setSelectedRider] = useState<string>("all");
   const [showDemoPanel, setShowDemoPanel] = useState<boolean>(false);
+  const previousSimId = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!sim?.sim_id) return;
+    if (previousSimId.current && previousSimId.current !== sim.sim_id) {
+      setBanner(null);
+      disruptionAttempt.current = null;
+      setSelectedRider("all");
+    }
+    previousSimId.current = sim.sim_id;
+  }, [sim?.sim_id]);
 
   // Disruption Form State
   const [disruptionType, setDisruptionType] = useState<DisruptionType>("rider_breakdown");
@@ -107,7 +118,7 @@ export default function LiveOperationsPage() {
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const connect = () => {
       if (stopped) return;
-      const source = new EventSource(api.simStreamUrl(700));
+      const source = new EventSource(api.simStreamUrl(700), { withCredentials: true });
       activeSource = source;
       const fallback = () => {
         if (stopped || activeSource !== source) return;
@@ -500,7 +511,7 @@ export default function LiveOperationsPage() {
           tone={sim?.active_disruptions.broken_riders.length ? "amber" : "default"}
         />
         <KpiCard
-          label="Failed Attempts"
+          label="Currently Failed"
           value={`${sim?.metrics.failed_deliveries ?? 0}`}
           sub={`Retry cost ₹${(sim?.metrics.incurred_retry_rs ?? 0).toFixed(0)}`}
           tone={(sim?.metrics.failed_deliveries ?? 0) > 0 ? "amber" : "default"}
@@ -644,6 +655,22 @@ export default function LiveOperationsPage() {
               </CardTitle>
             </CardHeader>
             <CardContent>
+              <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                <div className="font-semibold">Temporary traffic assumptions</div>
+                <p className="mt-1">Dispatcher-entered simulation, not a live traffic feed. Overlapping areas use the highest multiplier. Cleared conditions affect future route calculations.</p>
+                {sim.active_disruptions.traffic_multipliers.length === 0 ? (
+                  <p className="mt-2 text-amber-800">No active traffic assumptions.</p>
+                ) : (
+                  <ul className="mt-2 space-y-1">
+                    {sim.active_disruptions.traffic_multipliers.map((zone, index) => (
+                      <li key={`${String(zone.area)}-${String(zone.expires_at_s)}-${index}`} className="flex flex-wrap justify-between gap-2">
+                        <span>{String(zone.area)} · {Number(zone.multiplier).toFixed(2)}× travel time</span>
+                        <span>Until {String(zone.expires_at_ist)} IST · {Math.max(0, Math.ceil((Number(zone.expires_at_s) - sim.sim_time_s) / 60))} min left</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
               <form onSubmit={handleTriggerDisruption} className="space-y-3 text-xs">
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">Disruption Event Type</label>

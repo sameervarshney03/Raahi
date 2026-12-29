@@ -975,6 +975,7 @@ class ReviewQueueItem:
     fit_reason: str
     top_factors: tuple[str, ...]
     confirmed: bool
+    alternatives: tuple[dict, ...] = ()
 
 
 def build_review_queue(
@@ -1002,23 +1003,22 @@ def build_review_queue(
                 cur_prob = pr.failure_prob
 
                 # Check best feasible alternative slot inside the parcel's promised/effective window
-                best_alt: tuple[float, SlotName, float, int, int] | None = None
+                options: list[tuple[float, SlotName, float, int, int]] = []
                 for alt_slot in SLOTS:
                     if alt_slot == cur_slot:
                         continue
                     s_lo, s_hi = slot_bounds(alt_slot)
                     eff_lo = max(order.effective_start_s, s_lo)
-                    eff_hi = min(order.effective_end_s, s_hi + 1)  # slot_bounds hi is 11:59:59 / 15:59:59 / 23:59:59
+                    eff_hi = min(order.effective_end_s, s_hi + 1, settings.shift_end_s)  # slot_bounds hi is 11:59:59 / 15:59:59 / 23:59:59
                     svc_s = (settings.entry_service_min + settings.per_parcel_service_min) * 60
                     if eff_lo > eff_hi - svc_s:
                         continue
                     alt_prob = cache[oid][alt_slot][0] if oid in cache else risk_bundle.score_order_slot(order, alt_slot)[0]
                     saving = (cur_prob - alt_prob) * settings.retry_cost_rs
                     if saving > 0.01:
-                        if best_alt is None or saving > best_alt[0]:
-                            best_alt = (saving, alt_slot, alt_prob, eff_lo, eff_hi)
+                        options.append((saving, alt_slot, alt_prob, eff_lo, eff_hi))
 
-                if best_alt is None:
+                if not options:
                     # Still include high-risk orders above threshold so dispatcher sees why no better slot exists
                     if cur_prob >= settings.review_threshold:
                         items.append(
@@ -1043,61 +1043,79 @@ def build_review_queue(
                         )
                     continue
 
-                avoidable_rs, sug_slot, sug_prob, win_lo, win_hi = best_alt
-                # Test whether tightening this stop's visit to sug_slot fits in route
-                constrained = _constrain_visit_to_slot(v, sug_slot)
-                fit_status = "fits_route"
-                fit_reason = "Fits within current rider route or reinsertion."
-                route_delta_rs: float | None = None
+                candidates = []
+                for option in options:
+                    avoidable_rs, sug_slot, sug_prob, win_lo, win_hi = option
+                    # Test whether tightening this stop's visit to sug_slot fits in route
+                    constrained = _constrain_visit_to_slot(v, sug_slot)
+                    if constrained is not None:
+                        latest = min(constrained.latest_start_s, win_hi - constrained.service_duration_s)
+                        constrained = (replace(constrained, latest_start_s=latest)
+                                       if latest >= constrained.earliest_start_s else None)
+                    fit_status = "fits_route"
+                    fit_reason = "Fits within current rider route or reinsertion."
+                    route_delta_rs: float | None = None
 
-                if constrained is None:
-                    fit_status = "blocked_by_group_window"
-                    fit_reason = (
-                        f"Shared visit {v.visit_id} cannot shift to {sug_slot} without splitting from co-grouped parcels."
-                    )
-                else:
-                    seq = _route_to_visit_groups(route)
-                    base_cost = _route_cost_rs(route, settings)
-                    best_delta: float | None = None
-                    for pos in range(len(seq)):
-                        base_without = [x for i, x in enumerate(seq) if i != s_idx]
-                        ins_seq = base_without[:pos] + [constrained] + base_without[pos:]
-                        rep = replay_route(route.rider_id, ins_seq, matrix, settings)
-                        if rep.is_feasible:
-                            d_rs = _route_cost_rs(rep, settings) - base_cost
-                            if best_delta is None or d_rs < best_delta:
-                                best_delta = d_rs
-                    if best_delta is not None:
-                        route_delta_rs = best_delta
+                    if constrained is None:
+                        fit_status = "blocked_by_group_window"
                         fit_reason = (
-                            f"Fits in {route.rider_id} route (route cost change {best_delta:+.2f} ₹)."
+                            f"Shared visit {v.visit_id} cannot shift to {sug_slot} without splitting from co-grouped parcels."
                         )
                     else:
-                        fit_status = "route_conflict"
-                        fit_reason = (
-                            f"Moving {v.visit_id} to {sug_slot} violates downstream windows or shift return on {route.rider_id}."
-                        )
+                        seq = _route_to_visit_groups(route)
+                        base_cost = _route_cost_rs(route, settings)
+                        best_delta: float | None = None
+                        for pos in range(len(seq)):
+                            base_without = [x for i, x in enumerate(seq) if i != s_idx]
+                            ins_seq = base_without[:pos] + [constrained] + base_without[pos:]
+                            rep = replay_route(route.rider_id, ins_seq, matrix, settings)
+                            if rep.is_feasible:
+                                d_rs = _route_cost_rs(rep, settings) - base_cost
+                                if best_delta is None or d_rs < best_delta:
+                                    best_delta = d_rs
+                        if best_delta is not None:
+                            route_delta_rs = best_delta
+                            fit_reason = (
+                                f"Fits in {route.rider_id} route (route cost change {best_delta:+.2f} ₹)."
+                            )
+                        else:
+                            fit_status = "route_conflict"
+                            fit_reason = (
+                                f"Moving {v.visit_id} to {sug_slot} violates downstream windows or shift return on {route.rider_id}."
+                            )
 
-                items.append(
-                    ReviewQueueItem(
-                        order_id=oid,
-                        entrance_id=order.entrance_id,
-                        rider_id=route.rider_id,
-                        visit_id=stop.visit_id,
-                        current_eta_ist=seconds_to_ist(stop.service_start_s),
-                        current_slot=cur_slot,
-                        current_prob=cur_prob,
-                        suggested_slot=sug_slot,
-                        suggested_window_ist=f"{seconds_to_ist(win_lo)}–{seconds_to_ist(min(win_hi, settings.shift_end_s))}",
-                        suggested_prob=sug_prob,
-                        avoidable_retry_rs=avoidable_rs,
-                        estimated_route_delta_rs=route_delta_rs,
-                        fit_status=fit_status,
-                        fit_reason=fit_reason,
-                        top_factors=pr.top_factors,
-                        confirmed=order.has_confirmation,
+                    candidates.append(
+                        ReviewQueueItem(
+                            order_id=oid,
+                            entrance_id=order.entrance_id,
+                            rider_id=route.rider_id,
+                            visit_id=stop.visit_id,
+                            current_eta_ist=seconds_to_ist(stop.service_start_s),
+                            current_slot=cur_slot,
+                            current_prob=cur_prob,
+                            suggested_slot=sug_slot,
+                            suggested_window_ist=f"{seconds_to_ist(win_lo)}–{seconds_to_ist(min(win_hi, settings.shift_end_s))}",
+                            suggested_prob=sug_prob,
+                            avoidable_retry_rs=avoidable_rs,
+                            estimated_route_delta_rs=route_delta_rs,
+                            fit_status=fit_status,
+                            fit_reason=fit_reason,
+                            top_factors=pr.top_factors,
+                            confirmed=order.has_confirmation,
+                        )
                     )
-                )
+
+                # Prefer a feasible move even when a blocked slot has lower risk.
+                candidates.sort(key=lambda item: (
+                    item.fit_status != "fits_route", -item.avoidable_retry_rs,
+                    item.estimated_route_delta_rs or 0,
+                ))
+                alternatives = tuple({
+                    "slot": item.suggested_slot, "window": item.suggested_window_ist,
+                    "probability": item.suggested_prob, "status": item.fit_status,
+                    "reason": item.fit_reason,
+                } for item in candidates)
+                items.append(replace(candidates[0], alternatives=alternatives))
 
     items.sort(key=lambda x: (x.avoidable_retry_rs, x.current_prob), reverse=True)
     return items

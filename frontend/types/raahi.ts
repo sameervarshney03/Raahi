@@ -48,6 +48,7 @@ export interface HealthResponse {
   stale_plans: boolean;
   public_demo?: boolean;
   csv_uploads_allowed?: boolean;
+  gps_available?: boolean;
   dataset_kind?: "synthetic" | "custom";
   dataset_name?: string;
   source_label?: string;
@@ -78,10 +79,41 @@ export interface ScenariosResponse {
   }>;
 }
 
+export interface AddressReview {
+  total_orders: number;
+  needs_review: number;
+  unverified_pins: number;
+  basis: string;
+  items: Array<{
+    order_id: string;
+    entrance_id: string;
+    postal_code: string;
+    building_ref: string;
+    floor_ref: string;
+    landmark_ref: string;
+    lat: number;
+    lon: number;
+    confidence: "needs_review" | "unverified_pin";
+    completeness_score: number;
+    missing_details: string[];
+    confidence_score: number;
+    deductions: Record<string, number>;
+    possible_duplicate_ids: string[];
+    reasons: string[];
+    nearby_entrance_ids: string[];
+    possible_alias_ids: string[];
+    possible_typo_ids: string[];
+  }>;
+}
+
 export interface OrderItem {
   order_id: string;
   date: string;
   entrance_id: string;
+  postal_code: string;
+  building_ref: string;
+  floor_ref: string;
+  landmark_ref: string;
   lat: number;
   lon: number;
   weight_g: number;
@@ -304,6 +336,13 @@ export interface RiskPredictionsResponse {
     estimated_route_delta_rs: number | null;
     fit_status: string;
     fit_reason: string;
+    alternatives?: Array<{
+      slot: string;
+      window: string;
+      probability: number;
+      status: string;
+      reason: string;
+    }>;
     top_factors: string[];
     confirmed: boolean;
   }>;
@@ -653,6 +692,7 @@ export interface SimulationStateResponse {
 
 export interface CustomerPortalView {
   snapshot_revision?: string;
+  dataset_kind: "synthetic" | "custom";
   token: string;
   order_id: string;
   customer_alias: string;
@@ -732,6 +772,14 @@ export interface DataQualityReport {
   warnings: string[];
 }
 
+export interface CsvValidationSummary {
+  total_records: number;
+  valid_records: number;
+  invalid_records: number;
+  duplicate_records: number;
+  manual_correction_records: number;
+}
+
 export interface BusinessRoiCaseMetrics {
   adoption_pct: number;
   realization_factor: number;
@@ -744,6 +792,9 @@ export interface BusinessRoiCaseMetrics {
   net_annual_benefit_rs: number;
   first_year_net_benefit_rs: number;
   break_even_subscription_rs: number;
+  recurring_break_even_orders_per_day?: number | null;
+  first_year_break_even_orders_per_day?: number | null;
+  daily_order_volume?: number;
   payback_months: number | null;
   payback_note: string;
   roi_pct: number | null;
@@ -785,12 +836,13 @@ export interface BusinessRoiResponse {
   scenario_preset: "conservative" | "central" | "optimistic";
   is_synthetic_projection: boolean;
   disclaimer: string;
-  selected: BusinessRoiCaseMetrics;
+  projection_unavailable_reason?: string;
+  selected: BusinessRoiCaseMetrics | null;
   scenarios: {
     conservative: BusinessRoiCaseMetrics;
     central: BusinessRoiCaseMetrics;
     optimistic: BusinessRoiCaseMetrics;
-  };
+  } | null;
   assumptions: Array<{ parameter: string; value: string; origin: string }>;
   environmental: EnvironmentalReport;
 }
@@ -841,5 +893,42 @@ export interface GeoAnalyticsResponse {
     consolidation_saved_min: number;
     total_cost_rs: number;
   }>;
+  note: string;
+}
+
+
+export interface CollectionPreview {
+  before: CollectionMetrics;
+  after: CollectionMetrics;
+  comparison_issue: string | null;
+  operating_saving_rs: number | null;
+  orders: Array<{order_id: string; original_entrance: string; one_way_straight_line_m: number; receiving_start_ist: string; receiving_end_ist: string; proposed_rider: string | null; proposed_ist: string | null}>;
+  note: string;
+}
+export interface CollectionMetrics {
+  assigned: number; visits: number; distance_km: number; route_minutes: number;
+  operating_cost_rs: number; feasible: boolean;
+}
+export interface WalkingAlternative {
+  feasible: boolean; violations: string[]; driving_m: number; walking_m: number;
+  elapsed_min: number; end_ist: string;
+  stops: Array<{sequence: number; entrance_id: string; start_ist: string; end_ist: string}>;
+}
+export interface WalkingPreview {
+  direct: WalkingAlternative;
+  park_and_walk: WalkingAlternative;
+  time_saving_min: number | null;
+  carry_weight_g: number;
+  note: string;
+}
+
+
+export interface BalanceMetrics {
+  max_route_min: number; spread_min: number; operating_cost_rs: number;
+  riders: Array<{rider_id:string; route_min:number; parcels:number; peak_load_g:number}>;
+}
+export interface BalancePreview {
+  before: BalanceMetrics; after: BalanceMetrics;
+  moves: Array<{order_ids:string[]; from_rider:string; to_rider:string}>;
   note: string;
 }

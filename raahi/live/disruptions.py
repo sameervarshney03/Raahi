@@ -58,21 +58,19 @@ def apply_matrix_perturbations(
     dist = [list(row) for row in base_matrix.distance_m]
     dur = [list(row) for row in base_matrix.duration_s]
 
-    # 1. Apply active traffic congestion multipliers
+    # Use the strongest applicable observation rather than compounding
+    # overlapping estimates for the same edge.
+    node_multipliers = [1.0] * n
     for tz in traffic_multipliers:
         area = str(tz.get("area", "all"))
         mult = max(1.0, float(tz.get("multiplier", 1.5)))
-        affected_indices = {
-            i
-            for i, lid in enumerate(base_matrix.location_ids)
-            if _location_matches_area(lid, base_matrix.coords[lid][0], base_matrix.coords[lid][1], area)
-        }
-        for i in range(n):
-            for j in range(n):
-                if i == j or dur[i][j] >= UNREACHABLE_SENTINEL:
-                    continue
-                if i in affected_indices or j in affected_indices:
-                    dur[i][j] = int(round(dur[i][j] * mult))
+        for i, lid in enumerate(base_matrix.location_ids):
+            if _location_matches_area(lid, *base_matrix.coords[lid], area):
+                node_multipliers[i] = max(node_multipliers[i], mult)
+    for i in range(n):
+        for j in range(n):
+            if i != j and dur[i][j] < UNREACHABLE_SENTINEL:
+                dur[i][j] = int(round(dur[i][j] * max(node_multipliers[i], node_multipliers[j])))
 
     # 2. Apply road closures + Floyd-Warshall detour across remaining open edges
     closure_note = ""
@@ -298,7 +296,7 @@ def _apply_disruption(
         summary = f"Customer {oid} requested availability shift to {seconds_to_ist(ns)}–{seconds_to_ist(ne)} IST."
 
     elif event_type == "traffic_congestion":
-        area = str(params.get("area", "HSR"))
+        area = str(params.get("area", "HSR")).strip()
         multiplier = float(params.get("multiplier", 1.6))
         duration_min = int(params.get("duration_min", 60))
         if not math.isfinite(multiplier) or not 1.05 <= multiplier <= 4.0:
@@ -306,9 +304,16 @@ def _apply_disruption(
         if duration_min < 5 or duration_min > 480:
             raise ValueError("Duration must be between 5 and 480 minutes.")
 
+        if not area or not any(
+            _location_matches_area(lid, *state.base_matrix.coords[lid], area)
+            for lid in state.base_matrix.location_ids
+        ):
+            raise ValueError("Traffic area must match at least one scenario location.")
+
         state.traffic_multipliers.append(
             {
                 "area": area,
+                "source": "dispatcher_simulation",
                 "multiplier": multiplier,
                 "duration_min": duration_min,
                 "started_at_s": state.sim_time_s,

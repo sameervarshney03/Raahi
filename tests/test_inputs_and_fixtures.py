@@ -16,6 +16,7 @@ from raahi.inputs import (
     escape_csv_cell,
     orders_to_csv_bytes,
     parse_orders_csv_text,
+    summarize_orders_csv_validation,
     template_csv_bytes,
 )
 
@@ -98,6 +99,122 @@ def test_validation_rejects_malformed_examples_and_edge_cases() -> None:
     assert "Non-positive weight_g" in causes
     assert "Negative prior_attempts" in causes
     assert "Invalid window" in causes
+
+
+def test_validation_rejects_ambiguous_csv_structure_and_compact_date() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    examples = {
+        "extra cell": (header + "\n" + first_row + ",unexpected\n", "extra cell"),
+        "missing cell": (header + "\n" + ",".join(first_row.split(",")[:-1]) + "\n", "missing cell"),
+        "duplicate header": (header + ",order_id\n" + first_row + ",OVERRIDE\n", "Duplicate CSV header"),
+        "unsupported header": (header + ",volume_cm3\n" + first_row + ",1500\n", "Unsupported column"),
+        "compact date": (header + "\n" + first_row.replace("2026-12-15", "20261215") + "\n", "Invalid date"),
+    }
+    for name, (csv_text, expected_cause) in examples.items():
+        orders, errors = parse_orders_csv_text(csv_text)
+        assert orders == [], name
+        assert any(expected_cause in error.cause for error in errors), name
+        assert all(error.remedy for error in errors), name
+
+
+def test_validation_summary_counts_records_once_per_row() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    duplicate = first_row
+    bad_coordinate = first_row.replace("A101", "BAD1").replace("12.9121", "95.0")
+    csv_text = "\n".join((header, first_row, duplicate, bad_coordinate, ""))
+    orders, errors = parse_orders_csv_text(csv_text)
+    assert orders == []
+    assert summarize_orders_csv_validation(csv_text, errors) == {
+        "total_records": 3,
+        "valid_records": 1,
+        "invalid_records": 2,
+        "duplicate_records": 1,
+        "manual_correction_records": 2,
+    }
+    valid, no_errors = parse_orders_csv_text(template_csv_bytes().decode("utf-8"))
+    assert len(valid) == 3
+    assert summarize_orders_csv_validation(template_csv_bytes().decode("utf-8"), no_errors)["valid_records"] == 3
+
+
+def test_validation_reports_malformed_csv_quotes() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    for csv_text in ('"' + header + "\n", header + "\n" + first_row + "\n\"unfinished\n"):
+        orders, errors = parse_orders_csv_text(csv_text)
+        assert orders == []
+        assert any("Malformed CSV quoting" in error.cause for error in errors)
+        assert all(error.remedy for error in errors)
+
+
+def test_status_column_accepts_only_pending_and_legacy_files() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    pending, pending_errors = parse_orders_csv_text(header + "\n" + first_row + "\n")
+    assert len(pending) == 1 and pending_errors == []
+
+    legacy, legacy_errors = parse_orders_csv_text(
+        ",".join(header.split(",")[:-1]) + "\n" + ",".join(first_row.split(",")[:-1]) + "\n"
+    )
+    assert len(legacy) == 1 and legacy_errors == []
+
+    for status in ("completed", "failed", "cancelled", ""):
+        text = header + "\n" + first_row.removesuffix("pending") + status + "\n"
+        orders, errors = parse_orders_csv_text(text)
+        assert orders == []
+        assert any(error.column == "delivery_status" and error.row_number == 2 for error in errors)
+
+
+def test_contact_details_in_identifiers_are_rejected_without_echoing_values() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    for column, original, contact in (
+        ("order_id", "A101", "someone@example.com"),
+        ("entrance_id", "E17", "ENT_9999999999"),
+    ):
+        csv_text = header + "\n" + first_row.replace(original, contact, 1) + "\n"
+        orders, errors = parse_orders_csv_text(csv_text)
+        assert orders == []
+        assert any(error.column == column and "pseudonymous" in error.remedy for error in errors)
+        assert contact not in repr(errors)
+
+
+def test_invalid_csv_values_do_not_echo_accidental_contact_details() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    for original in ("2026-12-15", "12.9121", "800", "14:00", "COD", "pending"):
+        secret = "person@example.com"
+        csv_text = header + "\n" + first_row.replace(original, secret, 1) + "\n"
+        orders, errors = parse_orders_csv_text(csv_text)
+        assert orders == []
+        assert errors
+        assert secret not in repr(errors)
+
+
+def test_optional_indian_postal_code_round_trip_and_validation() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    with_postal = header + ",postal_code\n" + first_row + ",560102\n"
+    orders, errors = parse_orders_csv_text(with_postal)
+    assert errors == [] and orders[0].postal_code == "560102"
+    exported, export_errors = parse_orders_csv_text(orders_to_csv_bytes(orders).decode("utf-8"))
+    assert export_errors == [] and exported == orders
+    for invalid in ("056010", "56010", "56010x", "person@example.com"):
+        parsed, issues = parse_orders_csv_text(header + ",postal_code\n" + first_row + f",{invalid}\n")
+        assert parsed == []
+        assert any(issue.column == "postal_code" for issue in issues)
+        assert invalid not in repr(issues)
+
+
+def test_optional_anonymized_address_references_round_trip() -> None:
+    header, first_row, *_ = template_csv_bytes().decode("utf-8").splitlines()
+    names = ",building_ref,floor_ref,landmark_ref"
+    values = ",BLDG_7,F3,LANDMARK_2"
+    orders, errors = parse_orders_csv_text(header + names + "\n" + first_row + values + "\n")
+    assert errors == []
+    assert (orders[0].building_ref, orders[0].floor_ref, orders[0].landmark_ref) == (
+        "BLDG_7", "F3", "LANDMARK_2"
+    )
+    exported, issues = parse_orders_csv_text(orders_to_csv_bytes(orders).decode("utf-8"))
+    assert issues == [] and exported == orders
+    for invalid in ("person@example.com", "1234567890", "Flat 3, John"):
+        _, issues = parse_orders_csv_text(header + names + "\n" + first_row + f",{invalid},F3,LANDMARK_2\n")
+        assert any(issue.column == "building_ref" for issue in issues)
+        assert invalid not in repr(issues)
 
 
 def test_csv_formula_injection_escaping() -> None:

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { useQuery } from "@tanstack/react-query";
 import {
   Upload,
@@ -14,8 +15,10 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { parseCsvPreviewRows } from "@/lib/csvPreview";
+import { matchPin, pinFile, readPins, updateEntrancePinCsv } from "@/lib/addressCsv";
 import { useHealth, useInvalidateAllRaahi } from "@/hooks/useRaahi";
-import type { DataQualityReport, OrderItem } from "@/types/raahi";
+import type { AddressReview, CsvValidationSummary, DataQualityReport, OrderItem } from "@/types/raahi";
 import {
   Badge,
   Button,
@@ -27,6 +30,11 @@ import {
 
 const MAX_CSV_BYTES = 2 * 1024 * 1024;
 const MAX_CSV_ORDERS = 200;
+const cartoMapConfigured = Boolean(process.env.NEXT_PUBLIC_CARTO_API_KEY?.trim());
+const AddressPinMap = dynamic(
+  () => import("@/components/AddressPinMap").then((module) => module.AddressPinMap),
+  { ssr: false },
+);
 
 interface StagedCsvPreview {
   file: File;
@@ -37,57 +45,66 @@ interface StagedCsvPreview {
   clientError: string | null;
 }
 
+function addressReviewFailure(error: unknown): string {
+  if (error instanceof ApiError && error.payload && typeof error.payload === "object") {
+    const payload = (error.payload as { detail?: unknown }).detail;
+    if (payload && typeof payload === "object") {
+      const detail = payload as { detail?: string; errors?: Array<{
+        row_number: number | null; column: string; cause: string; remedy: string;
+      }> };
+      const issues = detail.errors?.slice(0, 5).map((item) =>
+        `Row ${item.row_number ?? "file"}, ${item.column}: ${item.cause} ${item.remedy}`
+      ) ?? [];
+      return [detail.detail, ...issues].filter(Boolean).join(" ") || error.message;
+    }
+  }
+  return error instanceof Error ? error.message : "Address review failed.";
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function parseCsvPreviewRows(text: string): { headers: string[]; rows: string[][] } {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = "";
-  let inQuotes = false;
-  const clean = text.replace(/^\uFEFF/, "");
-
-  for (let i = 0; i < clean.length; i++) {
-    const ch = clean[i];
-    if (inQuotes) {
-      if (ch === '"' && clean[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        cell += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ",") {
-      row.push(cell.trim());
-      cell = "";
-    } else if (ch === "\r" || ch === "\n") {
-      if (ch === "\r" && clean[i + 1] === "\n") i++;
-      row.push(cell.trim());
-      cell = "";
-      if (row.some((v) => v.length > 0)) {
-        rows.push(row);
-      }
-      row = [];
-    } else {
-      cell += ch;
+function AddressScores({ report }: { report: AddressReview }) {
+  const [message, setMessage] = useState("");
+  if (!report.items.every(row => row.deductions && row.missing_details && row.possible_duplicate_ids)) {
+    return <p>Address scores require the updated Raahi API. The existing pin review is still available.</p>;
+  }
+  function download() {
+    try {
+      const text = pinFile(report.items);
+      readPins(text);
+      const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "raahi-pins.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMessage("Keep this file private. It contains entrance coordinates and references.");
+    } catch {
+      setMessage("Correct placeholder coordinates before saving pins.");
     }
   }
-  if (cell.length > 0 || row.length > 0) {
-    row.push(cell.trim());
-    if (row.some((v) => v.length > 0)) {
-      rows.push(row);
-    }
-  }
-  if (rows.length === 0) {
-    return { headers: [], rows: [] };
-  }
-  return { headers: rows[0], rows: rows.slice(1) };
+  return <div className="space-y-2 border-t border-amber-200 py-2">
+    <details>
+      <summary className="cursor-pointer font-semibold">Address scores for all {report.total_orders} orders</summary>
+      <p className="my-2">Completeness counts four fields equally, including optional references. Confidence starts at 100 and subtracts the warnings shown below. Neither score verifies a location or predicts delivery success.</p>
+      <ol className="max-h-60 overflow-auto divide-y divide-amber-200">
+        {[...report.items].sort((a,b) => a.confidence_score - b.confidence_score).map(row =>
+          <li key={row.order_id} className="py-2">
+            <strong>{row.order_id} / {row.entrance_id}</strong> · Completeness {row.completeness_score}/100 · Confidence {row.confidence_score}/100
+            {row.missing_details.length > 0 && <p>Missing: {row.missing_details.join(", ")}</p>}
+            <p>{Object.entries(row.deductions).map(([name, value]) => name + " (-" + value + ")").join(" · ") || "No conflicts detected. Pin unverified."}</p>
+            {row.possible_duplicate_ids.length > 0 && <p>Check possible duplicate: {row.possible_duplicate_ids.join(", ")}</p>}
+          </li>)}
+      </ol>
+    </details>
+    <button type="button" className="underline font-medium" onClick={download}>Save entrance pins to this device</button>
+    <p>Save after reviewing corrections. The file includes precise coordinates, entrance IDs, PINs and building references. Keep it private.</p>
+    {message && <p role="status">{message}</p>}
+  </div>;
 }
 
 export default function OrdersPage() {
@@ -102,9 +119,33 @@ export default function OrdersPage() {
   >([]);
   const [uploadSuccess, setUploadSuccess] = useState<string>("");
   const [dataQuality, setDataQuality] = useState<DataQualityReport | null>(null);
+  const [validationSummary, setValidationSummary] = useState<CsvValidationSummary | null>(null);
+  const [riderValidation, setRiderValidation] = useState<{
+    detail: string; summary: CsvValidationSummary | null; errors: string[]; ok: boolean;
+  } | null>(null);
+  const [validatingRiders, setValidatingRiders] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [stagedCsv, setStagedCsv] = useState<StagedCsvPreview | null>(null);
+  const [addressReview, setAddressReview] = useState<AddressReview | null>(null);
+  const [addressReviewBatchId, setAddressReviewBatchId] = useState<string | null>(null);
+  const [reviewingAddresses, setReviewingAddresses] = useState(false);
+  const [addressReviewError, setAddressReviewError] = useState("");
+  const [addressAcknowledged, setAddressAcknowledged] = useState(false);
+  const [correctionOrderId, setCorrectionOrderId] = useState("");
+  const [correctionEntranceId, setCorrectionEntranceId] = useState("");
+  const [correctionLat, setCorrectionLat] = useState("");
+  const [correctionLon, setCorrectionLon] = useState("");
+  const [correctionPostalCode, setCorrectionPostalCode] = useState("");
+  const [correctionBuildingRef, setCorrectionBuildingRef] = useState("");
+  const [correctionFloorRef, setCorrectionFloorRef] = useState("");
+  const [correctionLandmarkRef, setCorrectionLandmarkRef] = useState("");
+  const [confirmDetails, setConfirmDetails] = useState(false);
+  const [correctionError, setCorrectionError] = useState("");
+  const [applyingPin, setApplyingPin] = useState(false);
+  const [showPinMap, setShowPinMap] = useState(false);
+  const reviewGeneration = useRef(0);
+  const correctionFormRef = useRef<HTMLDivElement | null>(null);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [resettingDemo, setResettingDemo] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -113,6 +154,35 @@ export default function OrdersPage() {
 
   const uploadsAllowed = health.data?.csv_uploads_allowed ?? false;
   const isCustomDataset = health.data?.dataset_kind === "custom";
+  const activeAddressReview = useQuery({
+    queryKey: ["address-review", health.data?.active_batch_id],
+    queryFn: api.activeAddressReview,
+    enabled: isCustomDataset && health.data?.status === "ok",
+  });
+  const [savedPins, setSavedPins] = useState<ReturnType<typeof readPins>>([]);
+  const [pinFileError, setPinFileError] = useState("");
+  const selectedPin = addressReview?.items.find(row => row.order_id === correctionOrderId);
+  const suggestion = selectedPin && addressReview && selectedPin.entrance_id === correctionEntranceId &&
+    selectedPin.building_ref === correctionBuildingRef && selectedPin.postal_code === correctionPostalCode
+    ? matchPin(savedPins, addressReview.items, selectedPin.entrance_id) : null;
+  const selectCorrectionOrder = (orderId: string, scroll = false) => {
+    const item = addressReview?.items.find((entry) => entry.order_id === orderId);
+    setCorrectionOrderId(orderId);
+    setCorrectionEntranceId(item?.entrance_id ?? "");
+    setCorrectionLat(item ? String(item.lat) : "");
+    setCorrectionLon(item ? String(item.lon) : "");
+    setCorrectionPostalCode(item?.postal_code ?? "");
+    setCorrectionBuildingRef(item?.building_ref ?? "");
+    setCorrectionFloorRef(item?.floor_ref ?? "");
+    setCorrectionLandmarkRef(item?.landmark_ref ?? "");
+    setConfirmDetails(false);
+    setShowPinMap(false);
+    setCorrectionError("");
+    if (scroll) correctionFormRef.current?.scrollIntoView({ block: "nearest" });
+  };
+  const displayedAddressReview = addressReviewBatchId === health.data?.active_batch_id
+    ? addressReview
+    : activeAddressReview.data?.batch_id === health.data?.active_batch_id ? activeAddressReview.data : null;
 
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: ["orders", search, payment, addressType, highRiskOnly, page],
@@ -131,8 +201,25 @@ export default function OrdersPage() {
 
   const stageSelectedFile = async (file: File | undefined | null) => {
     if (!file) return;
+    const generation = ++reviewGeneration.current;
+    setStagedCsv(null);
+    setAddressReview(null);
+    setAddressReviewBatchId(null);
+    setAddressAcknowledged(false);
+    setAddressReviewError("");
+    setReviewingAddresses(false);
+    setCorrectionOrderId("");
+    setCorrectionEntranceId("");
+    setCorrectionPostalCode("");
+    setCorrectionBuildingRef("");
+    setCorrectionFloorRef("");
+    setCorrectionLandmarkRef("");
+    setCorrectionError("");
+    setConfirmDetails(false);
+    setShowPinMap(false);
     setUploadErrors([]);
     setUploadSuccess("");
+    setValidationSummary(null);
     const lower = file.name.toLowerCase();
     if (!lower.endsWith(".csv")) {
       setStagedCsv({
@@ -168,17 +255,30 @@ export default function OrdersPage() {
       return;
     }
 
-    const text = await file.text();
-    const { headers, rows } = parseCsvPreviewRows(text);
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+    } catch {
+      if (generation !== reviewGeneration.current) return;
+      setStagedCsv({
+        file, headers: [], previewRows: [], totalOrders: 0, clientWarning: null,
+        clientError: "File is not valid UTF-8 CSV text. Export it as UTF-8 and select it again.",
+      });
+      return;
+    }
+    if (generation !== reviewGeneration.current) return;
+    const { headers, rows, error: previewError } = parseCsvPreviewRows(text);
     let clientError: string | null = null;
     let clientWarning: string | null = null;
 
-    if (headers.length === 0 || rows.length === 0) {
+    if (previewError) {
+      clientError = previewError;
+    } else if (headers.length === 0 || rows.length === 0) {
       clientError = "CSV has no data rows. At least 1 valid delivery order row is required.";
     } else if (rows.length > MAX_CSV_ORDERS) {
       clientError = `Found ${rows.length} rows, exceeding the maximum ${MAX_CSV_ORDERS} orders per upload.`;
     } else {
-      clientWarning = "Ready for server-side schema validation and session-isolated optimisation.";
+      clientWarning = "Ready for server-side schema and address pin review before session-isolated optimisation.";
     }
 
     setStagedCsv({
@@ -197,6 +297,40 @@ export default function OrdersPage() {
     if (fileRef.current) fileRef.current.value = "";
   };
 
+  const handleRiderValidation = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setRiderValidation(null);
+    if (!file.name.toLowerCase().endsWith(".csv") || file.size > MAX_CSV_BYTES || file.size === 0) {
+      setRiderValidation({
+        detail: "Select a non-empty .csv rider manifest up to 2 MB.", summary: null, errors: [], ok: false,
+      });
+      return;
+    }
+    setValidatingRiders(true);
+    try {
+      const result = await api.validateRidersCsv(file);
+      setRiderValidation({ detail: result.detail, summary: result.validation_summary, errors: [], ok: true });
+    } catch (error) {
+      const payload = error instanceof ApiError && error.payload && typeof error.payload === "object"
+        ? (error.payload as { detail?: string | {
+            detail?: string; validation_summary?: CsvValidationSummary;
+            errors?: Array<{ row_number: number | null; column: string; cause: string; remedy: string }>;
+          } }).detail
+        : undefined;
+      const result = typeof payload === "object" ? payload : undefined;
+      setRiderValidation({
+        detail: typeof payload === "string" ? payload : result?.detail ?? (error instanceof Error ? error.message : "Validation failed."),
+        summary: result?.validation_summary ?? null,
+        errors: result?.errors?.map((issue) => `${issue.row_number ?? "File"}: ${issue.column} — ${issue.cause} ${issue.remedy}`) ?? [],
+        ok: false,
+      });
+    } finally {
+      setValidatingRiders(false);
+    }
+  };
+
   const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragging(false);
@@ -206,19 +340,24 @@ export default function OrdersPage() {
   };
 
   const handleConfirmUpload = async () => {
-    if (!stagedCsv || stagedCsv.clientError || uploading) return;
+    if (!stagedCsv || stagedCsv.clientError || uploading || applyingPin || reviewingAddresses || !addressReview ||
+        (addressReview.needs_review > 0 && !addressAcknowledged)) return;
     setUploading(true);
     setUploadErrors([]);
     setUploadSuccess("");
     setDataQuality(null);
+    setValidationSummary(null);
     try {
       const res = await api.uploadOrdersCsv(stagedCsv.file);
+      setValidationSummary(res.validation_summary);
       setUploadSuccess(
         `Imported ${res.order_count} valid orders into temporary Custom Dataset (${res.batch_id}, v${res.version_num}).`
       );
       if (res.data_quality_report) {
         setDataQuality(res.data_quality_report);
       }
+      setAddressReview(res.address_review);
+      setAddressReviewBatchId(res.batch_id);
       setStagedCsv(null);
       setPage(1);
       await invalidate();
@@ -229,31 +368,91 @@ export default function OrdersPage() {
             detail?:
               | string
               | {
+                  detail?: string;
                   message?: string;
                   errors?: Array<{ row_number: number | null; column: string; cause: string; remedy: string }>;
+                  validation_summary?: CsvValidationSummary;
                 };
           }
         ).detail;
-        if (typeof d === "object" && d?.errors) {
+        if (typeof d === "object" && d?.validation_summary) {
+          setValidationSummary(d.validation_summary);
+        }
+        if (typeof d === "object" && d?.errors?.length) {
           setUploadErrors(d.errors);
         } else {
-          const msg = typeof d === "string" ? d : d?.message ?? err.message;
+          const msg = typeof d === "string" ? d : d?.detail ?? d?.message ?? err.message;
           setUploadErrors([{ row_number: null, column: "*", cause: msg, remedy: "Check CSV limits, rate limits, or job status." }]);
         }
       } else {
-        setUploadErrors([{ row_number: null, column: "*", cause: "Upload failed.", remedy: "Verify CSV file." }]);
+        setUploadErrors([{ row_number: null, column: "*", cause: err instanceof ApiError ? err.message : "Upload failed.", remedy: "Check the connection and retry." }]);
       }
     } finally {
       setUploading(false);
     }
   };
 
+  const handleAddressReview = async () => {
+    if (!stagedCsv || stagedCsv.clientError || reviewingAddresses || applyingPin) return;
+    const generation = ++reviewGeneration.current;
+    setReviewingAddresses(true);
+    setAddressReview(null);
+    setAddressAcknowledged(false);
+    setAddressReviewError("");
+    try {
+      const result = await api.reviewOrderAddresses(stagedCsv.file);
+      if (generation === reviewGeneration.current) setAddressReview(result);
+    } catch (error) {
+      if (generation === reviewGeneration.current) {
+        setAddressReviewError(addressReviewFailure(error));
+      }
+    } finally {
+      if (generation === reviewGeneration.current) setReviewingAddresses(false);
+    }
+  };
+
+  const handleApplyPinCorrection = async () => {
+    if (!stagedCsv || !correctionOrderId || applyingPin) return;
+    setApplyingPin(true);
+    setCorrectionError("");
+    try {
+      const expectedGeneration = reviewGeneration.current;
+      const lat = Number(correctionLat);
+      const lon = Number(correctionLon);
+      if (!correctionLat.trim() || !correctionLon.trim()) throw new Error("Enter both pin coordinates.");
+      const original = new TextDecoder("utf-8", { fatal: true }).decode(await stagedCsv.file.arrayBuffer());
+      if (reviewGeneration.current !== expectedGeneration) return;
+      const revised = updateEntrancePinCsv(original, correctionOrderId, lat, lon, confirmDetails, correctionEntranceId, {
+        postal_code: correctionPostalCode,
+        building_ref: correctionBuildingRef,
+        floor_ref: correctionFloorRef,
+        landmark_ref: correctionLandmarkRef,
+      });
+      const file = new File([revised], stagedCsv.file.name, { type: "text/csv" });
+      // Validate the candidate before replacing the current, reviewed file.
+      const report = await api.reviewOrderAddresses(file);
+      if (reviewGeneration.current !== expectedGeneration) return;
+      await stageSelectedFile(file);
+      if (reviewGeneration.current !== expectedGeneration + 1) return;
+      setAddressReview(report);
+    } catch (error) {
+      setCorrectionError(addressReviewFailure(error));
+    } finally {
+      setApplyingPin(false);
+    }
+  };
+
   const handleResetToDemo = async () => {
     setResettingDemo(true);
     setUploadErrors([]);
+    setValidationSummary(null);
     try {
       await api.resetDemo();
       setStagedCsv(null);
+      reviewGeneration.current += 1;
+      setAddressReview(null);
+      setAddressReviewBatchId(null);
+      setAddressAcknowledged(false);
       setDataQuality(null);
       setConfirmingReset(false);
       setUploadSuccess("Restored the 60-order synthetic Bengaluru demo dataset.");
@@ -438,18 +637,33 @@ export default function OrdersPage() {
                 <div className="flex items-center gap-2">
                   <Button
                     size="sm"
+                    variant="outline"
+                    onClick={handleAddressReview}
+                    disabled={Boolean(stagedCsv.clientError) || reviewingAddresses || applyingPin || uploading}
+                  >
+                    {reviewingAddresses ? "Checking pins..." : "Review address pins"}
+                  </Button>
+                  <Button
+                    size="sm"
                     variant="primary"
                     onClick={handleConfirmUpload}
-                    disabled={Boolean(stagedCsv.clientError) || uploading}
+                    disabled={Boolean(stagedCsv.clientError) || uploading || applyingPin || reviewingAddresses || !addressReview ||
+                      (addressReview.needs_review > 0 && !addressAcknowledged)}
                     data-testid="confirm-upload-btn"
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    {uploading ? "Uploading & Optimising..." : "Confirm Upload"}
+                    {uploading ? "Uploading & Optimising..." : "Confirm Upload & Plan"}
                   </Button>
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => setStagedCsv(null)}
+                    onClick={() => {
+                      reviewGeneration.current += 1;
+                      setStagedCsv(null);
+                      setAddressReview(null);
+                      setAddressReviewBatchId(null);
+                      setAddressAcknowledged(false);
+                    }}
                     disabled={uploading}
                     data-testid="cancel-upload-btn"
                   >
@@ -470,6 +684,119 @@ export default function OrdersPage() {
                     {stagedCsv.totalOrders} rows:
                   </div>
                 )
+              )}
+
+              {!addressReview && !addressReviewError && !stagedCsv.clientError && (
+                <p className="text-xs text-amber-800">Review address pins before creating the route plan.</p>
+              )}
+              {addressReviewError && <p className="text-xs text-red-800" role="alert">{addressReviewError}</p>}
+              {addressReview && (
+                <div className="space-y-2 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950" data-testid="address-review">
+                  <p className="font-medium">Address review: {addressReview.needs_review} of {addressReview.total_orders} orders need a pin or entrance check.</p>
+                  <p>{addressReview.basis}</p>
+                  <AddressScores report={addressReview} />
+                  {addressReview.needs_review > 0 && <details open>
+                    <summary className="cursor-pointer font-medium">Review all {addressReview.needs_review} flagged orders</summary>
+                    <div className="mt-1 max-h-64 space-y-1 overflow-y-auto">
+                      {addressReview.items.filter((item) => item.confidence === "needs_review").map((item) => (
+                        <div key={item.order_id} className="border-t border-amber-200 pt-1">
+                          <strong>{item.order_id} / {item.entrance_id}</strong> ({item.lat.toFixed(5)}, {item.lon.toFixed(5)}){item.postal_code && ` · PIN ${item.postal_code}`}: {item.reasons.join(" ")}
+                          {item.nearby_entrance_ids.length > 0 && ` Nearby entrances: ${item.nearby_entrance_ids.join(", ")}.`}
+                          {item.possible_alias_ids.length > 0 && ` Similar labels: ${item.possible_alias_ids.join(", ")}.`}
+                          {item.possible_typo_ids.length > 0 && ` Possible label typos: ${item.possible_typo_ids.join(", ")}.`}
+                          <button type="button" className="ml-2 underline" onClick={() => selectCorrectionOrder(item.order_id, true)}>
+                            Edit this order
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </details>}
+                  <div ref={correctionFormRef} className="space-y-2 border-t border-amber-200 pt-2">
+                      <p className="font-medium">Correct an entrance or pin in the staged CSV</p>
+                      <label className="block">Reuse a saved Raahi pin file locally
+                        <input type="file" accept=".json" className="block my-1" onChange={async event => {
+                          const file = event.target.files?.[0];
+                          event.target.value = "";
+                          setSavedPins([]);
+                          setPinFileError("");
+                          if (!file) return;
+                          try {
+                            if (file.size > MAX_CSV_BYTES) throw new Error();
+                            setSavedPins(readPins(await file.text()));
+                          } catch {
+                            setPinFileError("Choose a valid Raahi pin JSON file under 2 MB.");
+                          }
+                        }} />
+                      </label>
+                      {pinFileError && <p role="alert">{pinFileError}</p>}
+                      {savedPins.length > 0 && <div className="rounded bg-white p-2">
+                        <button type="button" className="float-right underline" onClick={() => setSavedPins([])}>Clear file</button>
+                        {!selectedPin ? "Select an order to compare saved pins." : !suggestion ?
+                          "No unambiguous match for this entrance, PIN and building." :
+                          <div>Saved pin for {suggestion.entrance_id}: {suggestion.lat}, {suggestion.lon}.
+                            {!suggestion.postal_code && !suggestion.building_ref && " ID only. Check that the same code still refers to this entrance."}
+                            <button type="button" className="block underline" disabled={applyingPin || uploading}
+                              onClick={() => {
+                                setCorrectionLat(String(suggestion.lat));
+                                setCorrectionLon(String(suggestion.lon));
+                                setConfirmDetails(false);
+                              }}>Preview saved coordinates in form</button>
+                          </div>}
+                      </div>}
+                      <p>If the entrance ID stays the same, coordinates change for every order at that entrance. Changing the ID moves only the selected order and its pin. Check the physical entrance first. Your local file stays unchanged; export the active CSV after upload to keep corrections.</p>
+                      <div className="flex flex-wrap items-end gap-2">
+                        <label>Order
+                          <select value={correctionOrderId} onChange={(event) => selectCorrectionOrder(event.target.value)} className="ml-1 rounded border border-amber-300 bg-white p-1">
+                            <option value="">Select order</option>
+                            {addressReview.items.map((item) => (
+                              <option key={item.order_id} value={item.order_id}>{item.order_id} / {item.entrance_id}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>Entrance ID <input type="text" value={correctionEntranceId} onChange={(event) => setCorrectionEntranceId(event.target.value)} maxLength={64} className="w-32 rounded border border-amber-300 bg-white p-1" /></label>
+                        <label>Latitude <input type="number" step="any" value={correctionLat} onChange={(event) => setCorrectionLat(event.target.value)} className="w-28 rounded border border-amber-300 bg-white p-1" /></label>
+                        <label>Longitude <input type="number" step="any" value={correctionLon} onChange={(event) => setCorrectionLon(event.target.value)} className="w-28 rounded border border-amber-300 bg-white p-1" /></label>
+                      </div>
+                      <div className="flex flex-wrap items-end gap-2">
+                        <label>Postal PIN <input type="text" inputMode="numeric" maxLength={6} value={correctionPostalCode} onChange={(event) => setCorrectionPostalCode(event.target.value)} className="w-28 rounded border border-amber-300 bg-white p-1" /></label>
+                        <label>Building ref <input type="text" maxLength={64} value={correctionBuildingRef} onChange={(event) => setCorrectionBuildingRef(event.target.value)} className="w-28 rounded border border-amber-300 bg-white p-1" /></label>
+                        <label>Floor ref <input type="text" maxLength={64} value={correctionFloorRef} onChange={(event) => setCorrectionFloorRef(event.target.value)} className="w-28 rounded border border-amber-300 bg-white p-1" /></label>
+                        <label>Landmark ref <input type="text" maxLength={64} value={correctionLandmarkRef} onChange={(event) => setCorrectionLandmarkRef(event.target.value)} className="w-28 rounded border border-amber-300 bg-white p-1" /></label>
+                      </div>
+                      <p>These optional fields accept pseudonymous codes only. Keep names, phone numbers, and verbatim addresses in your private source system.</p>
+                      <label className="flex items-start gap-2"><input type="checkbox" checked={confirmDetails} onChange={(event) => setConfirmDetails(event.target.checked)} />I separately confirmed building, floor, and entrance details for this order; set its address_complete flag to 1.</label>
+                      {correctionOrderId && (
+                        <div className="space-y-2">
+                          {cartoMapConfigured ? (
+                            <>
+                              <p>Opening the optional CARTO basemap sends tile requests for the viewed area to CARTO. It does not send the order ID or the CSV. The numeric fields work without the map.</p>
+                              <Button size="sm" variant="outline" onClick={() => setShowPinMap((open) => !open)} disabled={
+                                !correctionLat.trim() || !correctionLon.trim() ||
+                                !Number.isFinite(Number(correctionLat)) || !Number.isFinite(Number(correctionLon)) ||
+                                Number(correctionLat) < -90 || Number(correctionLat) > 90 ||
+                                Number(correctionLon) < -180 || Number(correctionLon) > 180 ||
+                                (Math.abs(Number(correctionLat)) < 0.0001 && Math.abs(Number(correctionLon)) < 0.0001)
+                              }>{showPinMap ? "Close map" : "Open map to review pin"}</Button>
+                              {showPinMap && <AddressPinMap key={correctionOrderId} lat={Number(correctionLat)} lon={Number(correctionLon)} onPick={(nextLat, nextLon) => {
+                                setCorrectionLat(nextLat.toFixed(6));
+                                setCorrectionLon(nextLon.toFixed(6));
+                              }} />}
+                            </>
+                          ) : <p>Map review is unavailable until a CARTO basemap key is configured. Enter verified coordinates directly, or correct the source CSV.</p>}
+                        </div>
+                      )}
+                      <Button size="sm" variant="outline" onClick={handleApplyPinCorrection} disabled={!correctionOrderId || applyingPin || uploading}>
+                        {applyingPin ? "Updating staged CSV..." : "Apply changes and recheck CSV"}
+                      </Button>
+                      {correctionError && <p role="alert" className="text-red-800">{correctionError}</p>}
+                  </div>
+                  {addressReview.needs_review > 0 && (
+                    <label className="flex items-start gap-2">
+                      <input type="checkbox" checked={addressAcknowledged} onChange={(event) => setAddressAcknowledged(event.target.checked)} />
+                      <span>I reviewed these warnings and accept planning with unverified pins. To correct other CSV fields, edit the source CSV and select it again before upload.</span>
+                    </label>
+                  )}
+                </div>
               )}
 
               {stagedCsv.headers.length > 0 && stagedCsv.previewRows.length > 0 && (
@@ -505,7 +832,7 @@ export default function OrdersPage() {
 
       {/* Real-World Dataset Schema Templates Strip */}
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 bg-white border border-slate-200 rounded-md px-3 py-2">
-        <span className="font-medium text-slate-800">Anonymised Real-Data Templates:</span>
+        <span className="font-medium text-slate-800">Data Templates (only orders CSV import is available):</span>
         {(
           [
             ["orders", "orders_template.csv"],
@@ -525,11 +852,77 @@ export default function OrdersPage() {
         ))}
       </div>
 
+      <Card>
+        <CardHeader className="py-3">
+          <CardTitle>Rider Manifest Preflight</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2 text-xs text-slate-700">
+          <p>Check a rider CSV for roster errors. This does not import riders or change the active plan.</p>
+          <input
+            type="file" accept=".csv,text/csv" aria-label="Validate rider manifest CSV"
+            disabled={!uploadsAllowed || validatingRiders} onChange={handleRiderValidation}
+            className="block w-full max-w-sm text-xs file:mr-3 file:rounded file:border file:border-slate-300 file:bg-slate-50 file:px-2 file:py-1"
+          />
+          {!uploadsAllowed && <p>CSV validation is disabled on this deployment.</p>}
+          {validatingRiders && <p>Validating rider manifest...</p>}
+          {riderValidation && (
+            <div className={`rounded border p-2 ${riderValidation.ok ? "border-teal-200 bg-teal-50" : "border-amber-200 bg-amber-50"}`}>
+              <p>{riderValidation.detail}</p>
+              {riderValidation.summary && (
+                <p className="mt-1 tabular-nums">
+                  Total {riderValidation.summary.total_records} · Valid {riderValidation.summary.valid_records} · Invalid {riderValidation.summary.invalid_records} · Duplicate IDs {riderValidation.summary.duplicate_records}
+                </p>
+              )}
+              {riderValidation.errors.length > 0 && (
+                <ul className="mt-1 list-disc pl-4">
+                  {riderValidation.errors.map((issue, index) => <li key={index}>{issue}</li>)}
+                </ul>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {uploadSuccess && (
         <div className="rounded-md border border-teal-200 bg-teal-50 px-4 py-2.5 text-sm text-teal-900 flex items-center gap-2">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{uploadSuccess}</span>
         </div>
+      )}
+
+      {!stagedCsv && isCustomDataset && displayedAddressReview && (
+        <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+          <p>Active batch: {displayedAddressReview.needs_review} of {displayedAddressReview.total_orders} addresses flagged for manual review. The other {displayedAddressReview.unverified_pins} pins have not been verified by a person or geocoder either.</p>
+          <AddressScores report={displayedAddressReview} />
+          {displayedAddressReview.needs_review > 0 && (
+            <details className="mt-2">
+              <summary className="cursor-pointer font-medium">View flagged orders and reasons</summary>
+              <ul className="mt-1 max-h-64 space-y-1 overflow-y-auto">
+                {displayedAddressReview.items.filter((item) => item.confidence === "needs_review").map((item) => (
+                  <li key={item.order_id}><strong>{item.order_id} / {item.entrance_id}</strong>{item.postal_code && ` · PIN ${item.postal_code}`}: {item.reasons.join(" ")}{item.nearby_entrance_ids.length > 0 && ` Nearby entrances: ${item.nearby_entrance_ids.join(", ")}.`}{item.possible_alias_ids.length > 0 && ` Similar labels: ${item.possible_alias_ids.join(", ")}.`}{item.possible_typo_ids.length > 0 && ` Possible label typos: ${item.possible_typo_ids.join(", ")}.`}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+
+      {validationSummary && (
+        <Card data-testid="csv-validation-summary" className={uploadErrors.length ? "border-amber-200" : "border-teal-200"}>
+          <CardHeader className="py-2.5">
+            <CardTitle>CSV Validation Summary</CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs space-y-2">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 tabular-nums">
+              <div>Total: <b>{validationSummary.total_records}</b></div>
+              <div>Valid: <b>{validationSummary.valid_records}</b></div>
+              <div>Invalid: <b>{validationSummary.invalid_records}</b></div>
+              <div>Duplicate IDs: <b>{validationSummary.duplicate_records}</b></div>
+              <div>Needs correction: <b>{validationSummary.manual_correction_records}</b></div>
+            </div>
+            {uploadErrors.length > 0 && <p>No rows were imported. Follow the issue details and submit the complete batch again.</p>}
+          </CardContent>
+        </Card>
       )}
 
       {dataQuality && (
@@ -563,7 +956,7 @@ export default function OrdersPage() {
           <CardHeader className="border-red-200">
             <CardTitle className="text-red-800 flex items-center gap-2">
               <AlertCircle className="h-4 w-4" />
-              CSV Validation Failed ({uploadErrors.length} issue(s)) — Previous Valid Batch Preserved
+              CSV Upload Issues ({uploadErrors.length}) - Previous Valid Batch Preserved
             </CardTitle>
           </CardHeader>
           <CardContent className="p-0">
@@ -778,6 +1171,14 @@ export default function OrdersPage() {
                   <dd className="font-mono">
                     {selectedOrder.entrance_id} ({selectedOrder.lat.toFixed(4)}, {selectedOrder.lon.toFixed(4)})
                   </dd>
+                </div>
+                <div className="flex justify-between py-1 border-b border-slate-100">
+                  <dt className="text-slate-500">Postal PIN</dt>
+                  <dd>{selectedOrder.postal_code || "Not provided"}</dd>
+                </div>
+                <div className="flex justify-between py-1 border-b border-slate-100">
+                  <dt className="text-slate-500">Address refs</dt>
+                  <dd>{[selectedOrder.building_ref, selectedOrder.floor_ref, selectedOrder.landmark_ref].filter(Boolean).join(" / ") || "Not provided"}</dd>
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-100">
                   <dt className="text-slate-500">Promised Window</dt>

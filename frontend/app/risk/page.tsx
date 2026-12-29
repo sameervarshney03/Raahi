@@ -17,6 +17,7 @@ import {
   useSnapshots,
 } from "@/hooks/useRaahi";
 import { api, ApiError } from "@/lib/api";
+import { parseWindow, preventionAction, windowError } from "@/lib/prevention";
 import { formatInr } from "@/lib/utils";
 import {
   Badge,
@@ -33,26 +34,39 @@ export default function FailurePredictionPage() {
   const invalidate = useInvalidateAllRaahi();
 
   const [selectedOrderId, setSelectedOrderId] = useState<string>("");
-  const [confStart, setConfStart] = useState<string>("16:00");
-  const [confEnd, setConfEnd] = useState<string>("18:00");
+  const [filter, setFilter] = useState("All");
+  const [draft, setDraft] = useState<{ key: string; start: string; end: string } | null>(null);
+  const form = React.useRef<HTMLFormElement>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const queue = risk?.review_queue ?? [];
-  const activeOid = selectedOrderId || queue[0]?.order_id || risk?.parcel_scores[0]?.order_id || "";
+  const actions = ["Confirm availability", "Manual review", "Confirmed"];
+  const visible = queue.filter(row => filter === "All" || preventionAction(row) === filter);
+  const selected = risk?.parcel_scores.find(row => row.order_id === selectedOrderId);
+  const activeOid = selected?.order_id || queue.find(row => preventionAction(row) === actions[0])?.order_id
+    || queue[0]?.order_id || risk?.parcel_scores[0]?.order_id || "";
+  const parcel = risk?.parcel_scores.find(row => row.order_id === activeOid);
+  const candidate = queue.find(row => row.order_id === activeOid);
+  const ready = candidate && preventionAction(candidate) === "Confirm availability";
+  const promised = parcel?.promised_window_ist ?? "";
+  const suggested = ready ? candidate.suggested_window_ist : "";
+  const key = JSON.stringify([activeOid, promised, suggested, parcel?.entrance_id, parcel?.confirmed]);
+  const defaults = parseWindow(suggested);
+  const confStart = draft?.key === key ? draft.start : defaults?.[0] ?? "";
+  const confEnd = draft?.key === key ? draft.end : defaults?.[1] ?? "";
+  const errorText = windowError(confStart, confEnd, promised);
 
-  const handleSelectFromQueue = (oid: string, windowIst: string) => {
+  const chooseOrder = (oid: string) => {
     setSelectedOrderId(oid);
-    if (windowIst && windowIst.includes("–")) {
-      const [s, e] = windowIst.split("–");
-      setConfStart(s);
-      setConfEnd(e);
-    }
+    setDraft(null);
+    setMsg(null);
+    form.current?.scrollIntoView({ block: "center" });
   };
 
   const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeOid) return;
+    if (!activeOid || errorText || busy) return;
     setBusy(true);
     setMsg(null);
     try {
@@ -61,6 +75,7 @@ export default function FailurePredictionPage() {
         type: "ok",
         text: `Confirmed ${res.order_id} (${res.confirmed_start_ist}–${res.confirmed_end_ist} IST) & saved snapshot v${res.version_num}.`,
       });
+      setDraft(null);
       await invalidate();
     } catch (err) {
       setMsg({
@@ -81,6 +96,7 @@ export default function FailurePredictionPage() {
         type: "ok",
         text: `Restored snapshot v${res.restored_version} (saved as v${res.new_version_num}).`,
       });
+      setDraft(null);
       await invalidate();
     } catch (err) {
       setMsg({
@@ -151,12 +167,12 @@ export default function FailurePredictionPage() {
             <CardTitle>Simulated Customer Confirmation &amp; Snapshot Undo</CardTitle>
           </CardHeader>
           <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <form onSubmit={handleConfirm} className="space-y-3">
+            <form ref={form} onSubmit={handleConfirm} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">Order ID</label>
                 <select
                   value={activeOid}
-                  onChange={(e) => setSelectedOrderId(e.target.value)}
+                  disabled={busy} onChange={(e) => chooseOrder(e.target.value)}
                   className="w-full h-9 rounded-md border border-slate-300 bg-white px-2.5 text-sm"
                 >
                   {(risk?.parcel_scores ?? []).map((p) => (
@@ -166,6 +182,13 @@ export default function FailurePredictionPage() {
                   ))}
                 </select>
               </div>
+              {parcel && <div className="rounded-md bg-slate-50 p-3 text-xs space-y-1">
+                <strong>{parcel.confirmed ? "Previously confirmed" : ready ? "Check availability before replanning" : "Manual confirmation"}</strong>
+                <p>Promised {promised} IST. {candidate?.fit_reason}</p>
+                {ready && <p>Suggested {suggested} IST. Estimated failure risk drops by {((candidate.current_prob - candidate.suggested_prob) * 100).toFixed(1)} percentage points.</p>}
+                {!ready && <p>Enter the time agreed with the customer. No alternative has been preselected.</p>}
+                {parcel.payment.toLowerCase() === "cod" && <p>Confirm that payment will be ready on arrival.</p>}
+              </div>}
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">
@@ -174,7 +197,7 @@ export default function FailurePredictionPage() {
                   <input
                     type="text"
                     value={confStart}
-                    onChange={(e) => setConfStart(e.target.value)}
+                    onChange={(e) => setDraft({ key, start: e.target.value, end: confEnd })}
                     placeholder="16:00"
                     className="w-full h-9 rounded-md border border-slate-300 px-2.5 text-sm font-mono"
                   />
@@ -186,13 +209,14 @@ export default function FailurePredictionPage() {
                   <input
                     type="text"
                     value={confEnd}
-                    onChange={(e) => setConfEnd(e.target.value)}
+                    onChange={(e) => setDraft({ key, start: confStart, end: e.target.value })}
                     placeholder="18:00"
                     className="w-full h-9 rounded-md border border-slate-300 px-2.5 text-sm font-mono"
                   />
                 </div>
               </div>
-              <Button type="submit" variant="primary" size="md" disabled={busy} className="w-full">
+              {(confStart || confEnd) && errorText && <p role="alert" className="text-xs text-red-700">{errorText}</p>}
+              <Button type="submit" variant="primary" size="md" disabled={busy || !activeOid || !!errorText} className="w-full">
                 {busy ? "Replanning..." : "Confirm Availability & Replan All Stops"}
               </Button>
               <p className="text-[11px] text-slate-500">
@@ -236,7 +260,16 @@ export default function FailurePredictionPage() {
       {/* High-Risk Review Queue */}
       <Card>
         <CardHeader>
-          <CardTitle>High-Risk Review Queue (Sorted by Expected Avoidable Retry Cost)</CardTitle>
+          <CardTitle>Failed delivery prevention</CardTitle>
+          <div className="flex flex-wrap gap-2" aria-label="Filter prevention queue">
+            {["All", ...actions].map(action => (
+              <button type="button" key={action} aria-pressed={filter === action}
+                className="rounded border px-3 py-2 text-xs aria-pressed:bg-teal-800 aria-pressed:text-white"
+                onClick={() => setFilter(action)}>
+                {action} ({action === "All" ? queue.length : queue.filter(row => preventionAction(row) === action).length})
+              </button>
+            ))}
+          </div>
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
@@ -254,7 +287,8 @@ export default function FailurePredictionPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {queue.map((q) => (
+                {risk && !visible.length && <tr><td colSpan={8} className="p-4 text-slate-500">No orders in this category.</td></tr>}
+                {visible.map((q) => (
                   <tr key={q.order_id} className="hover:bg-slate-50">
                     <td className="px-3 py-2 font-semibold text-slate-900">
                       {q.order_id} <span className="text-slate-400">({q.entrance_id})</span>
@@ -267,9 +301,19 @@ export default function FailurePredictionPage() {
                     </td>
                     <td className="px-3 py-2">
                       {q.suggested_slot ? (
-                        <span className="font-medium text-teal-800">
-                          Shift to {q.suggested_slot} ({q.suggested_window_ist})
-                        </span>
+                        <div className="min-w-40">
+                          <span className="font-medium">
+                            {q.confirmed ? "Keep confirmed time" : q.fit_status === "fits_route"
+                              ? "Offer " + q.suggested_slot + " (" + q.suggested_window_ist + ")" : "Keep current route"}
+                          </span>
+                          {!!q.alternatives?.length && <details className="mt-1">
+                            <summary className="cursor-pointer text-blue-800">Compare lower-risk slots</summary>
+                            {q.alternatives.map(option => <div key={option.slot} className="mt-2 border-t pt-1">
+                              <strong>{option.window} IST · {(option.probability * 100).toFixed(1)}% risk</strong>
+                              <p>{option.reason}</p>
+                            </div>)}
+                          </details>}
+                        </div>
                       ) : (
                         <span className="text-slate-400">No better slot</span>
                       )}
@@ -284,12 +328,14 @@ export default function FailurePredictionPage() {
                       {q.top_factors.join("; ")}
                     </td>
                     <td className="px-3 py-2">
+                      <p className="font-semibold">{preventionAction(q)}</p>
+                      <p className="mb-2 min-w-44 text-slate-600">{q.fit_reason}</p>
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => handleSelectFromQueue(q.order_id, q.suggested_window_ist)}
+                        disabled={busy} onClick={() => chooseOrder(q.order_id)}
                       >
-                        Load
+                        {preventionAction(q) === "Confirm availability" ? "Load suggestion" : "Review"}
                       </Button>
                     </td>
                   </tr>

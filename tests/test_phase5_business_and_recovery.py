@@ -45,6 +45,10 @@ def test_business_roi_calculations_and_edge_cases() -> None:
     assert sel["annual_gross_savings_rs"] == 3000000.0
     assert sel["net_annual_benefit_rs"] == 3000000.0 - 180000.0
     assert sel["break_even_subscription_rs"] == 250000.0
+    assert sel["recurring_break_even_orders_per_day"] == 60
+    assert sel["first_year_break_even_orders_per_day"] == 80
+    assert sel["daily_order_volume"] == 1000
+    assert pos["is_synthetic_projection"]  # missing custom cost/failure inputs use synthetic defaults
     assert abs(sel["payback_months"] - round(60000.0 / 235000.0, 2)) < 1e-6
     assert pos["scenarios"]["conservative"]["annual_gross_savings_rs"] < pos["scenarios"]["central"]["annual_gross_savings_rs"]
     assert pos["scenarios"]["optimistic"]["annual_gross_savings_rs"] > pos["scenarios"]["central"]["annual_gross_savings_rs"]
@@ -73,6 +77,8 @@ def test_business_roi_calculations_and_edge_cases() -> None:
     assert neg["selected"]["payback_months"] is None
     assert neg["selected"]["negative_or_zero_warning"]
     assert neg["selected"]["break_even_subscription_rs"] == 0.0
+    assert neg["selected"]["recurring_break_even_orders_per_day"] is None
+    assert neg["selected"]["first_year_break_even_orders_per_day"] is None
 
     # 3. Zero subscription and implementation cost -> ROI is cleanly None ("N/A")
     zero_cost = compute_business_roi(
@@ -97,6 +103,7 @@ def test_business_roi_calculations_and_edge_cases() -> None:
     )
     assert zero_cost["selected"]["roi_pct"] is None
     assert zero_cost["selected"]["payback_months"] == 0.0
+    assert zero_cost["selected"]["first_year_break_even_orders_per_day"] == 0
 
 
 def test_environmental_impact_never_invents_factors_and_reports_increases() -> None:
@@ -185,9 +192,34 @@ def test_api_phase5_roi_geo_templates_and_upload_data_quality(tmp_path: Path) ->
         )
         assert roi_post.status_code == 200 and roi_post.json()["selected"]["daily_savings_rs"] > 0
 
+        # A stale scenario must not show lower cost as a valid projection.
+        batch = client.get("/api/v1/scenarios").json()["active_batch_id"]
+        assert client.patch(f"/api/v1/scenarios/{batch}/settings", json={"travel_rate_per_km": 6.0}).status_code == 200
+        stale = client.get("/api/v1/business/roi").json()
+        assert stale["selected"] is None and stale["scenarios"] is None
+        assert "Recalculate" in stale["projection_unavailable_reason"]
+        custom = client.post("/api/v1/business/roi", json={"source_mode": "custom", "custom_saving_per_order_rs": 5}).json()
+        assert custom["selected"]["effective_saving_per_order_rs"] == 5
+
         # 4. Data quality report on real CSV upload
         csv_bytes = Path("data/demo/three_parcel_fixture.csv").read_bytes()
         up = client.post("/api/v1/orders/upload", files={"file": ("client_real_batch.csv", csv_bytes, "text/csv")})
         assert up.status_code == 200
         dq = up.json()["data_quality_report"]
         assert dq["row_count"] == 3 and "User-Uploaded CSV" in dq["data_origin"]
+
+
+def test_roi_comparison_rejects_wrong_or_duplicate_coverage():
+    from types import SimpleNamespace
+    from raahi.business import plan_comparison_issue
+    from raahi.fixtures import three_parcel_fixture_orders
+
+    orders = three_parcel_fixture_orders()
+    expected = [order.order_id for order in orders]
+    baseline = SimpleNamespace(is_complete=True, is_feasible=True, assigned_order_ids=expected)
+    assert plan_comparison_issue(orders, baseline, baseline, False) is None
+    for ids in (expected[:-1], expected[:-1] + [expected[0]], expected[:-1] + ["wrong-order"]):
+        proposed = SimpleNamespace(is_complete=True, is_feasible=True, assigned_order_ids=ids)
+        assert "same complete batch" in plan_comparison_issue(orders, baseline, proposed, False)
+    infeasible = SimpleNamespace(is_complete=True, is_feasible=False, assigned_order_ids=expected)
+    assert "same complete batch" in plan_comparison_issue(orders, baseline, infeasible, False)

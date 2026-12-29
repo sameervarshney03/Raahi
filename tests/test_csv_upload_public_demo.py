@@ -135,6 +135,13 @@ def test_sample_csv_download_upload_optimisation_and_reset(tmp_path, monkeypatch
         payload = up.json()
         assert payload["order_count"] == 20
         assert payload["data_quality_report"]["row_count"] == 20
+        assert payload["validation_summary"] == {
+            "total_records": 20,
+            "valid_records": 20,
+            "invalid_records": 0,
+            "duplicate_records": 0,
+            "manual_correction_records": 0,
+        }
         # Ensure raw uploaded CSV contents are not logged
         for rec in caplog.records:
             assert "SMP201" not in rec.getMessage()
@@ -172,6 +179,10 @@ def test_sample_csv_download_upload_optimisation_and_reset(tmp_path, monkeypatch
 
         sim = client.get("/api/v1/sim/state", headers=sess_headers).json()
         assert sum(len(st["order_ids"]) for st in sim["stop_markers"]) == 20
+        token = client.get("/api/v1/customer/tokens", headers=sess_headers).json()["tokens"][0]["token"]
+        tracking = client.get(f"/api/v1/customer/track/{token}", headers=sess_headers).json()
+        assert tracking["dataset_kind"] == "custom"
+        assert "Notifications are simulated" in tracking["simulated_notice"]
 
         # Export orders with formula protection check stays healthy
         exported = client.get("/api/v1/exports/orders?plan=D", headers=sess_headers)
@@ -239,6 +250,13 @@ def test_csv_validation_rejections_preserve_active_batch(tmp_path, monkeypatch):
             headers={"X-Raahi-Session": _sid("s-val-5")},
         )
         assert r_dup.status_code == 422
+        assert r_dup.json()["detail"]["validation_summary"] == {
+            "total_records": 2,
+            "valid_records": 1,
+            "invalid_records": 1,
+            "duplicate_records": 1,
+            "manual_correction_records": 1,
+        }
 
         # 6. Invalid coordinates
         bad_coord = _make_csv_bytes([_sample_row("BADCOORD", lat=95.0)])
@@ -267,9 +285,77 @@ def test_csv_validation_rejections_preserve_active_batch(tmp_path, monkeypatch):
         )
         assert r_many.status_code == 422
 
+        # 9. A row longer than the header must not silently drop its extra cell.
+        malformed_row = _make_csv_bytes([_sample_row("SHAPE1")]).decode("utf-8")
+        malformed_row = malformed_row.rstrip("\r\n") + ",unexpected\n"
+        r_shape = client.post(
+            "/api/v1/orders/upload",
+            files={"file": ("shape.csv", malformed_row.encode("utf-8"), "text/csv")},
+            headers={"X-Raahi-Session": _sid("s-val-9")},
+        )
+        assert r_shape.status_code == 422
+        assert any("extra cell" in e["cause"] for e in r_shape.json()["detail"]["errors"])
+        assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-9")}).json()["order_count"] == 60
+
+        # 10. Unsupported fields must not be silently dropped on import.
+        unsupported = _make_csv_bytes([_sample_row("UNKNOWN1")]).decode("utf-8").splitlines()
+        extra_header_csv = (unsupported[0] + ",volume_cm3\n" + unsupported[1] + ",1500\n").encode("utf-8")
+        r_unsupported = client.post(
+            "/api/v1/orders/upload",
+            files={"file": ("unsupported.csv", extra_header_csv, "text/csv")},
+            headers={"X-Raahi-Session": _sid("s-val-10")},
+        )
+        assert r_unsupported.status_code == 422
+        assert any("Unsupported column" in e["cause"] for e in r_unsupported.json()["detail"]["errors"])
+        assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-10")}).json()["order_count"] == 60
+
+        # 11. Broken CSV quoting is a structured 422, with no misleading row count.
+        broken_quotes = _make_csv_bytes([_sample_row("QUOTE1")]).decode("utf-8") + '"unfinished\n'
+        r_quotes = client.post(
+            "/api/v1/orders/upload",
+            files={"file": ("quotes.csv", broken_quotes.encode("utf-8"), "text/csv")},
+            headers={"X-Raahi-Session": _sid("s-val-11")},
+        )
+        assert r_quotes.status_code == 422
+        assert any("Malformed CSV quoting" in e["cause"] for e in r_quotes.json()["detail"]["errors"])
+        assert "validation_summary" not in r_quotes.json()["detail"]
+        assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-11")}).json()["order_count"] == 60
+
+        # 12. An already completed order must not enter a new dispatch plan.
+        completed = _make_csv_bytes([_sample_row("COMPLETED1")]).decode("utf-8").splitlines()
+        completed_csv = (completed[0] + ",delivery_status\n" + completed[1] + ",completed\n").encode("utf-8")
+        r_completed = client.post(
+            "/api/v1/orders/upload",
+            files={"file": ("completed.csv", completed_csv, "text/csv")},
+            headers={"X-Raahi-Session": _sid("s-val-12")},
+        )
+        assert r_completed.status_code == 422
+        assert any(e["column"] == "delivery_status" for e in r_completed.json()["detail"]["errors"])
+        assert r_completed.json()["detail"]["validation_summary"]["invalid_records"] == 1
+        assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-12")}).json()["order_count"] == 60
+
         # Failed upload on a session preserves prior active data (here tested on s-val-6)
         assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-6")}).json()["order_count"] == 60
         assert client.get("/api/v1/health", headers={"X-Raahi-Session": _sid("s-val-6")}).json()["dataset_kind"] == "synthetic"
+
+
+def test_contact_details_in_csv_ids_do_not_enter_or_echo_from_upload(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAAHI_PUBLIC_DEMO", "1")
+    monkeypatch.setenv("RAAHI_ALLOW_CSV_UPLOADS", "1")
+    with TestClient(create_app(db_path=tmp_path / "contact.sqlite3")) as client:
+        session = {"X-Raahi-Session": _sid("contact-validation")}
+        unsafe = _make_csv_bytes([_sample_row("someone@example.com")])
+        response = client.post(
+            "/api/v1/orders/upload",
+            files={"file": ("contact.csv", unsafe, "text/csv")},
+            headers=session,
+        )
+        assert response.status_code == 422
+        assert "someone@example.com" not in response.text
+        assert any(e["column"] == "order_id" for e in response.json()["detail"]["errors"])
+        health = client.get("/api/v1/health", headers=session).json()
+        assert health["order_count"] == 60
+        assert health["dataset_kind"] == "synthetic"
 
 
 def test_session_isolation_between_two_independent_clients(tmp_path, monkeypatch):

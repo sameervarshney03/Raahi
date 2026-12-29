@@ -1,6 +1,8 @@
 "use client";
 
 import React from "react";
+import { preventionAction } from "@/lib/prevention";
+import { explainSavings } from "@/lib/savings";
 import Link from "next/link";
 import {
   BarChart,
@@ -57,7 +59,12 @@ export default function OverviewPage() {
   const [busy, setBusy] = React.useState(false);
 
   const planD = compare?.plans.find((p) => p.plan_key === "D");
-  const sav = compare?.headline_savings_primary;
+  const costs = compare && explainSavings(compare);
+  const sav = costs?.error ? { suppressed: true, suppression_reason: costs.error,
+    saving_percent: null, estimated_saving_total_rs: null, estimated_saving_per_order_rs: null } : compare?.headline_savings_primary;
+  const queue = risk?.review_queue.filter(row => !row.confirmed) ?? [];
+  const calls = queue.filter(row => preventionAction(row) === "Confirm availability");
+  const manual = queue.length - calls.length;
   const activeRiders = assignments?.riders.filter((r) => r.stops.length > 0).length;
 
   const chartData =
@@ -104,6 +111,27 @@ export default function OverviewPage() {
           </Link>
         </div>
       </div>
+
+      {compare && planD && <section aria-label="Dispatch priorities" className="rounded-lg border bg-white p-4">
+        <h2 className="text-sm font-semibold">Dispatch priorities · Plan D · v{compare.snapshot_version}</h2>
+        {compare.stale_plans ? <Link href="/simulator" className="text-sm text-amber-800 underline">
+          Plan settings changed. Recalculate before dispatch.
+        </Link> : <div className="mt-3 grid gap-3 text-sm md:grid-cols-3">
+          <Link href="/routes" className="rounded-md bg-slate-50 p-3 hover:underline">
+            <strong className="block">{planD.original_count - planD.assigned_count} unassigned</strong>
+            {planD.is_feasible ? planD.on_time_count + " planned on time" : "Review route constraints"}
+          </Link>
+          <Link href="/risk" className="rounded-md bg-slate-50 p-3 hover:underline">
+            <strong className="block">{risk?.model_available ? calls.length + " availability checks" : "Risk estimates unavailable"}</strong>
+            {risk?.model_available ? manual + " require manual review" : "Open risk review"}
+          </Link>
+          <Link href="/simulator" className="rounded-md bg-slate-50 p-3 hover:underline">
+            <strong className="block">{costs?.rows ? formatInr(Math.abs(costs.total)) +
+              (costs.total < 0 ? " extra cost" : " estimated savings") : "Savings unavailable"}</strong>
+            {costs?.rows ? "Compare costs against " + compare.primary_baseline : costs?.error}
+          </Link>
+        </div>}
+      </section>}
 
       {/* 6 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
@@ -226,7 +254,7 @@ export default function OverviewPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle>Top High-Risk Orders Requiring Review</CardTitle>
+            <CardTitle>Open delivery reviews</CardTitle>
             <Link href="/risk" className="text-xs font-medium text-teal-700 hover:underline">
               Review Queue →
             </Link>
@@ -244,7 +272,7 @@ export default function OverviewPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {(risk?.review_queue ?? []).slice(0, 6).map((q) => (
+                  {(compare?.stale_plans ? [] : queue).slice(0, 6).map((q) => (
                     <tr key={q.order_id} className="hover:bg-slate-50">
                       <td className="px-3 py-2 font-medium text-slate-900">
                         {q.order_id} <span className="text-slate-400">({q.entrance_id})</span>
@@ -256,20 +284,20 @@ export default function OverviewPage() {
                         {formatPct(q.current_prob)}
                       </td>
                       <td className="px-3 py-2 text-slate-700">
-                        {q.suggested_slot ? `${q.suggested_slot} (${q.suggested_window_ist})` : "None"}
+                        {preventionAction(q) === "Confirm availability" ? `${q.suggested_slot} (${q.suggested_window_ist})` : "Manual review"}
                       </td>
                       <td className="px-3 py-2 text-right font-medium text-teal-700 tabular-nums">
-                        {formatInr(q.avoidable_retry_rs)}
+                        {preventionAction(q) === "Confirm availability" ? formatInr(q.avoidable_retry_rs) : "—"}
                       </td>
                     </tr>
                   ))}
                   {!risk && (
                     <tr><td colSpan={5} className="px-3 py-4 text-center text-slate-500">Loading risk review…</td></tr>
                   )}
-                  {risk && risk.review_queue.length === 0 && (
+                  {risk && (compare?.stale_plans || queue.length === 0) && (
                     <tr>
                       <td colSpan={5} className="px-3 py-4 text-center text-slate-500">
-                        No orders flagged for slot review.
+                        {compare?.stale_plans ? "Recalculate to refresh suggestions." : "No pending slot reviews."}
                       </td>
                     </tr>
                   )}

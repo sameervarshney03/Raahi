@@ -129,7 +129,7 @@ def build_customer_portal_view(
         ),
         "feasible_slots": _feasible_slot_options(order, rb, sim_state.sim_time_s),
         "notifications": list(rec.get("notifications", [])),
-        "simulated_notice": "Synthetic customer tracking portal. Simulated notifications only (no live messaging).",
+        "simulated_notice": "Demo tracking portal. Notifications are simulated; no messages are sent.",
     }
 
 

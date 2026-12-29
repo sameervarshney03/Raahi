@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal
+from datetime import datetime
 
 from pydantic import BaseModel, Field
 
@@ -84,10 +85,38 @@ class RiderOutcomeRequest(BaseModel):
     failure_reason: str = ""
 
 
+class GpsLocationRequest(BaseModel):
+    rider_id: str = Field(min_length=2, max_length=20)
+    batch_id: str = Field(min_length=1, max_length=80)
+    snapshot_id: str = Field(min_length=1, max_length=80)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    accuracy_m: float = Field(ge=0, le=100)
+    captured_at: datetime
+
+
+class GpsOutcomeRequest(BaseModel):
+    batch_id: str = Field(min_length=1, max_length=80)
+    snapshot_id: str = Field(min_length=1, max_length=80)
+    order_id: str = Field(min_length=1, max_length=120)
+    status: Literal["delivered", "failed"]
+    failure_reason: str = Field(default="", max_length=300)
+
+
+class GpsProblemRequest(BaseModel):
+    batch_id: str = Field(min_length=1, max_length=80)
+    snapshot_id: str = Field(min_length=1, max_length=80)
+    category: Literal["vehicle_breakdown", "traffic", "address_issue", "safety", "other"]
+
+
 class OrderOut(BaseModel):
     order_id: str
     date: str
     entrance_id: str
+    postal_code: str = ""
+    building_ref: str = ""
+    floor_ref: str = ""
+    landmark_ref: str = ""
     lat: float
     lon: float
     weight_g: int
@@ -190,3 +219,40 @@ class BusinessRoiRequest(BaseModel):
     factor_unit: str = "kg CO2e / km"
     tailpipe_factor_kg_per_km: float | None = Field(default=None, ge=0.0, le=50.0)
     total_energy_wtw_factor_kg_per_km: float | None = Field(default=None, ge=0.0, le=50.0)
+
+
+class CollectionPreviewRequest(BaseModel):
+    batch_id: str = Field(min_length=1, max_length=80)
+    snapshot_id: str = Field(min_length=1, max_length=80)
+    point_lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    point_lon: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    open_start_s: int = Field(ge=0, lt=86400)
+    open_end_s: int = Field(gt=0, le=86400)
+    max_distance_m: int = Field(ge=50, le=2000)
+    capacity_parcels: int = Field(ge=1, le=50)
+    capacity_weight_g: int = Field(ge=100, le=100000)
+    consented_order_ids: list[str] = Field(min_length=1, max_length=50)
+
+
+class WalkingPreviewRequest(BaseModel):
+    batch_id: str = Field(min_length=1, max_length=80)
+    snapshot_id: str = Field(min_length=1, max_length=80)
+    rider_id: str = Field(min_length=1, max_length=20)
+    first_stop_index: int = Field(ge=0, le=500)
+    stop_count: int = Field(ge=2, le=8)
+    parking_lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    parking_lon: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    walk_speed_kmh: float = Field(ge=1, le=7, allow_inf_nan=False)
+    walk_detour: float = Field(ge=1, le=3, allow_inf_nan=False)
+    max_carry_g: int = Field(ge=100, le=20000)
+    max_walk_m: int = Field(ge=50, le=3000)
+    direct_search_min: float = Field(ge=0, le=30, allow_inf_nan=False)
+    parking_search_min: float = Field(ge=0, le=30, allow_inf_nan=False)
+    parking_assumed_permitted: bool
+
+
+class BalancePreviewRequest(BaseModel):
+    batch_id: str = Field(min_length=1, max_length=80)
+    snapshot_id: str = Field(min_length=1, max_length=80)
+    max_extra_cost_rs: float = Field(ge=0, le=1000, allow_inf_nan=False)
+    max_moves: int = Field(default=3, ge=1, le=3)

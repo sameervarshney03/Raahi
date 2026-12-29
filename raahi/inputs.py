@@ -6,6 +6,7 @@ import csv
 import datetime as dt
 import io
 import math
+import re
 from typing import Any, Iterable
 
 import pandas as pd
@@ -28,11 +29,20 @@ REQUIRED_COLUMNS: tuple[str, ...] = (
     "prior_failures",
     "preferred_slot",
 )
+ADDRESS_REF_COLUMNS: tuple[str, ...] = ("building_ref", "floor_ref", "landmark_ref")
+OPTIONAL_COLUMNS: tuple[str, ...] = ("delivery_status", "postal_code", *ADDRESS_REF_COLUMNS)
 
 VALID_PAYMENTS = {"COD", "prepaid"}
 VALID_ADDRESS_TYPES = {"home", "office"}
 VALID_SLOTS = {"morning", "afternoon", "evening", "unknown"}
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+EMAIL_IN_ID = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.IGNORECASE)
+PHONE_IN_ID = re.compile(r"(?<!\d)(?:\+?91[-\s]?)?[6-9]\d{9}(?!\d)")
+
+
+def _looks_like_contact_detail(value: str) -> bool:
+    """Catch obvious contact details in IDs; this is not an anonymization guarantee."""
+    return bool(EMAIL_IN_ID.search(value) or PHONE_IN_ID.search(value))
 
 
 def escape_csv_cell(value: Any) -> Any:
@@ -61,10 +71,11 @@ def template_csv_bytes() -> bytes:
     """Return a clean downloadable CSV template with the 3-parcel sample rows."""
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
-    writer.writerow(REQUIRED_COLUMNS)
-    writer.writerow(["A101", "2026-12-15", "E17", "12.9121", "77.6446", "800", "14:00", "18:00", "COD", "home", "1", "4", "2", "evening"])
-    writer.writerow(["A102", "2026-12-15", "E17", "12.9121", "77.6446", "600", "15:00", "18:00", "prepaid", "home", "1", "2", "0", "afternoon"])
-    writer.writerow(["A103", "2026-12-15", "E17", "12.9121", "77.6446", "900", "16:00", "17:00", "prepaid", "home", "1", "0", "0", "evening"])
+    # Keep the existing downloadable template shape; postal_code is opt-in.
+    writer.writerow((*REQUIRED_COLUMNS, "delivery_status"))
+    writer.writerow(["A101", "2026-12-15", "E17", "12.9121", "77.6446", "800", "14:00", "18:00", "COD", "home", "1", "4", "2", "evening", "pending"])
+    writer.writerow(["A102", "2026-12-15", "E17", "12.9121", "77.6446", "600", "15:00", "18:00", "prepaid", "home", "1", "2", "0", "afternoon", "pending"])
+    writer.writerow(["A103", "2026-12-15", "E17", "12.9121", "77.6446", "900", "16:00", "17:00", "prepaid", "home", "1", "0", "0", "evening", "pending"])
     return buf.getvalue().encode("utf-8")
 
 
@@ -88,9 +99,17 @@ def orders_to_csv_bytes(orders: Iterable[Order]) -> bytes:
                 "prior_attempts": o.prior_attempts,
                 "prior_failures": o.prior_failures,
                 "preferred_slot": "" if o.preferred_slot == "unknown" else o.preferred_slot,
+                "postal_code": o.postal_code,
+                "building_ref": o.building_ref,
+                "floor_ref": o.floor_ref,
+                "landmark_ref": o.landmark_ref,
             }
         )
-    df = pd.DataFrame(rows, columns=list(REQUIRED_COLUMNS))
+    columns = list(REQUIRED_COLUMNS)
+    for column in ("postal_code", *ADDRESS_REF_COLUMNS):
+        if any(row[column] for row in rows):
+            columns.append(column)
+    df = pd.DataFrame(rows, columns=columns)
     return dataframe_to_safe_csv_bytes(df)
 
 
@@ -114,8 +133,8 @@ def _parse_strict_int(raw: str, field_name: str, row_num: int, errors: list[Vali
             ValidationErrorItem(
                 row_number=row_num,
                 column=field_name,
-                cause=f"Non-integer value '{raw}' in '{field_name}'.",
-                remedy=f"Replace '{raw}' with a whole integer.",
+                cause=f"Non-integer value in '{field_name}'.",
+                remedy=f"Replace the value in '{field_name}' with a whole integer.",
             )
         )
         return None
@@ -140,7 +159,7 @@ def _parse_strict_float(raw: str, field_name: str, row_num: int, errors: list[Va
             ValidationErrorItem(
                 row_number=row_num,
                 column=field_name,
-                cause=f"Invalid number '{raw}' in '{field_name}'.",
+                cause=f"Invalid number in '{field_name}'.",
                 remedy=f"Use decimal degrees (e.g. 12.9121) for '{field_name}'.",
             )
         )
@@ -150,7 +169,7 @@ def _parse_strict_float(raw: str, field_name: str, row_num: int, errors: list[Va
             ValidationErrorItem(
                 row_number=row_num,
                 column=field_name,
-                cause=f"Non-finite value '{raw}' in '{field_name}'.",
+                cause=f"Non-finite value in '{field_name}'.",
                 remedy="Use a finite decimal latitude/longitude.",
             )
         )
@@ -171,8 +190,15 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
             )
         ]
 
-    reader = csv.DictReader(io.StringIO(stripped))
-    if reader.fieldnames is None:
+    reader = csv.DictReader(io.StringIO(stripped), strict=True)
+    try:
+        fieldnames = reader.fieldnames
+    except csv.Error:
+        return [], [ValidationErrorItem(
+            row_number=1, column="*", cause="Malformed CSV quoting in the header.",
+            remedy="Export a valid UTF-8 CSV with balanced double quotes and retry.",
+        )]
+    if fieldnames is None:
         return [], [
             ValidationErrorItem(
                 row_number=1,
@@ -182,8 +208,19 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
             )
         ]
 
-    clean_fieldnames = [f.strip() if f is not None else "" for f in reader.fieldnames]
+    clean_fieldnames = [f.strip() if f is not None else "" for f in fieldnames]
     reader.fieldnames = clean_fieldnames
+    duplicate_headers = sorted({f for f in clean_fieldnames if f and clean_fieldnames.count(f) > 1})
+    if duplicate_headers or "" in clean_fieldnames:
+        problem = f"Duplicate CSV header(s): {', '.join(duplicate_headers)}." if duplicate_headers else "CSV contains an unnamed header column."
+        return [], [
+            ValidationErrorItem(
+                row_number=1,
+                column="*",
+                cause=problem,
+                remedy="Give each header one unique non-empty name; download the CSV template for the required columns.",
+            )
+        ]
     missing_cols = [c for c in REQUIRED_COLUMNS if c not in clean_fieldnames]
     if missing_cols:
         return [], [
@@ -194,6 +231,16 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                 remedy="Download the CSV template and ensure all required columns are present.",
             )
         ]
+    unsupported_cols = [c for c in clean_fieldnames if c not in (*REQUIRED_COLUMNS, *OPTIONAL_COLUMNS)]
+    if unsupported_cols:
+        return [], [
+            ValidationErrorItem(
+                row_number=1,
+                column=", ".join(unsupported_cols),
+                cause=f"Unsupported column(s) would be ignored: {', '.join(unsupported_cols)}.",
+                remedy="Use the orders CSV template. Keep unsupported fields in your source system until Raahi explicitly supports them.",
+            )
+        ]
 
     errors: list[ValidationErrorItem] = []
     orders: list[Order] = []
@@ -201,17 +248,50 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
     entrance_coords: dict[str, tuple[float, float, int]] = {}
     seen_dates: set[str] = set()
 
+    def rows():
+        try:
+            yield from enumerate(reader, start=2)
+        except csv.Error:
+            errors.append(ValidationErrorItem(
+                row_number=reader.line_num or None, column="*",
+                cause="Malformed CSV quoting in a data row.",
+                remedy="Export a valid UTF-8 CSV with balanced double quotes and retry.",
+            ))
+
     row_count = 0
-    for idx, raw_row in enumerate(reader, start=2):
+    for idx, raw_row in rows():
         # Skip completely empty trailing lines if all fields are None/empty
         if all((v is None or str(v).strip() == "") for v in raw_row.values()):
             continue
         row_count += 1
         row_errors_before = len(errors)
+        extra_cells = raw_row.get(None)
+        missing_cells = [name for name in clean_fieldnames if raw_row.get(name) is None]
+        if extra_cells is not None or missing_cells:
+            errors.append(
+                ValidationErrorItem(
+                    row_number=idx,
+                    column="*",
+                    cause=(f"CSV row has {len(extra_cells)} extra cell(s) beyond the header."
+                           if extra_cells is not None else
+                           f"CSV row is missing cell(s) for: {', '.join(missing_cells)}."),
+                    remedy="Ensure every row has exactly one cell per header, including empty optional values.",
+                )
+            )
 
         def get_str(col: str) -> str:
             v = raw_row.get(col)
             return "" if v is None else str(v).strip()
+
+        if "delivery_status" in clean_fieldnames:
+            status = get_str("delivery_status")
+            if status != "pending":
+                errors.append(ValidationErrorItem(
+                    row_number=idx,
+                    column="delivery_status",
+                    cause="Unsupported delivery_status. Only pending orders can be planned.",
+                    remedy="Remove completed, failed, or cancelled records from this dispatch batch; mark active orders as pending.",
+                ))
 
         order_id = get_str("order_id")
         if not order_id:
@@ -223,12 +303,19 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                     remedy="Provide a unique non-empty order_id (e.g., A101).",
                 )
             )
+        elif _looks_like_contact_detail(order_id):
+            errors.append(ValidationErrorItem(
+                row_number=idx,
+                column="order_id",
+                cause="order_id appears to contain a phone number or email address.",
+                remedy="Replace contact details with a pseudonymous order ID before uploading.",
+            ))
         elif order_id in seen_ids:
             errors.append(
                 ValidationErrorItem(
                     row_number=idx,
                     column="order_id",
-                    cause=f"Duplicate order_id '{order_id}' (first seen on row {seen_ids[order_id]}).",
+                    cause=f"Duplicate order_id (first seen on row {seen_ids[order_id]}).",
                     remedy="Ensure every row has a unique order_id.",
                 )
             )
@@ -247,6 +334,8 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
             )
         else:
             try:
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_str):
+                    raise ValueError("Date must use YYYY-MM-DD format.")
                 dt.date.fromisoformat(date_str)
                 seen_dates.add(date_str)
             except ValueError:
@@ -254,7 +343,7 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                     ValidationErrorItem(
                         row_number=idx,
                         column="date",
-                        cause=f"Invalid date '{date_str}'.",
+                        cause="Invalid date format or calendar date.",
                         remedy="Use ISO date format YYYY-MM-DD (e.g. 2026-12-15).",
                     )
                 )
@@ -269,6 +358,13 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                     remedy="Provide a stable entrance identifier (e.g. E17).",
                 )
             )
+        elif _looks_like_contact_detail(entrance_id):
+            errors.append(ValidationErrorItem(
+                row_number=idx,
+                column="entrance_id",
+                cause="entrance_id appears to contain a phone number or email address.",
+                remedy="Replace contact details with a pseudonymous entrance ID before uploading.",
+            ))
 
         lat = _parse_strict_float(get_str("lat"), "lat", idx, errors)
         lon = _parse_strict_float(get_str("lon"), "lon", idx, errors)
@@ -302,7 +398,7 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                             row_number=idx,
                             column="lat, lon",
                             cause=(
-                                f"Conflicting coordinates for entrance_id '{entrance_id}': "
+                                "Conflicting coordinates for entrance_id: "
                                 f"({lat}, {lon}) differs from ({prev_lat}, {prev_lon}) on row {first_row}."
                             ),
                             remedy="Use identical coordinates for one entrance_id or assign distinct entrance IDs.",
@@ -338,12 +434,12 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
         else:
             try:
                 w_start_s = ist_to_seconds(w_start_str)
-            except ValueError as exc:
+            except ValueError:
                 errors.append(
                     ValidationErrorItem(
                         row_number=idx,
                         column="window_start",
-                        cause=str(exc),
+                        cause="Invalid window_start time.",
                         remedy="Use 24-hour IST format HH:MM (e.g. 09:00).",
                     )
                 )
@@ -360,12 +456,12 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
         else:
             try:
                 w_end_s = ist_to_seconds(w_end_str)
-            except ValueError as exc:
+            except ValueError:
                 errors.append(
                     ValidationErrorItem(
                         row_number=idx,
                         column="window_end",
-                        cause=str(exc),
+                        cause="Invalid window_end time.",
                         remedy="Use 24-hour IST format HH:MM (e.g. 18:00).",
                     )
                 )
@@ -375,7 +471,7 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                 ValidationErrorItem(
                     row_number=idx,
                     column="window_start, window_end",
-                    cause=f"Invalid window {w_start_str}–{w_end_str}: window_end must be strictly after window_start (same-day IST).",
+                    cause="Invalid window: window_end must be strictly after window_start (same-day IST).",
                     remedy="Ensure window_end > window_start within the same local day (overnight windows are not supported).",
                 )
             )
@@ -386,7 +482,7 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                 ValidationErrorItem(
                     row_number=idx,
                     column="payment",
-                    cause=f"Invalid payment category '{payment}'.",
+                    cause="Invalid payment category.",
                     remedy="Use 'COD' or 'prepaid'.",
                 )
             )
@@ -397,7 +493,7 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                 ValidationErrorItem(
                     row_number=idx,
                     column="address_type",
-                    cause=f"Invalid address_type '{address_type}'.",
+                    cause="Invalid address_type.",
                     remedy="Use 'home' or 'office'.",
                 )
             )
@@ -457,10 +553,31 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                 ValidationErrorItem(
                     row_number=idx,
                     column="preferred_slot",
-                    cause=f"Invalid preferred_slot '{pref_raw}'.",
+                    cause="Invalid preferred_slot.",
                     remedy="Leave blank for unknown, or use 'morning', 'afternoon', or 'evening'.",
                 )
             )
+
+        postal_code = get_str("postal_code")
+        if postal_code and not re.fullmatch(r"[1-9][0-9]{5}", postal_code):
+            errors.append(ValidationErrorItem(
+                row_number=idx,
+                column="postal_code",
+                cause="Invalid Indian postal code format.",
+                remedy="Use six digits starting with 1-9, or leave the optional postal code blank.",
+            ))
+
+        refs = {column: get_str(column) for column in ADDRESS_REF_COLUMNS}
+        for column, value in refs.items():
+            if value and (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", value)
+                          or _looks_like_contact_detail(value)
+                          or (value.isdecimal() and len(value) > 6)):
+                errors.append(ValidationErrorItem(
+                    row_number=idx,
+                    column=column,
+                    cause=f"Invalid pseudonymous {column}.",
+                    remedy="Use up to 64 letters, digits, underscores, or hyphens; do not include names, phone numbers, or address text.",
+                ))
 
         if len(errors) == row_errors_before:
             orders.append(
@@ -479,10 +596,12 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                     prior_attempts=int(prior_attempts),   # type: ignore[arg-type]
                     prior_failures=int(prior_failures),   # type: ignore[arg-type]
                     preferred_slot=pref_slot,  # type: ignore[arg-type]
+                    postal_code=postal_code,
+                    **refs,
                 )
             )
 
-    if row_count == 0:
+    if row_count == 0 and not any(e.cause.startswith("Malformed CSV") for e in errors):
         errors.append(
             ValidationErrorItem(
                 row_number=None,
@@ -506,4 +625,37 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
     if errors:
         return [], errors
     return orders, []
+
+
+def summarize_orders_csv_validation(
+    csv_text: str, errors: list[ValidationErrorItem]
+) -> dict[str, int]:
+    """Count logical CSV records, including valid rows in a rejected batch.
+
+    A batch-level error (header or mixed planning dates) requires correcting the
+    batch as a whole, so every record is counted as needing correction. No rows
+    from a rejected batch are imported, even if some rows validate individually.
+    """
+    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
+    row_numbers = {
+        idx for idx, row in enumerate(reader, start=2)
+        if not all(v is None or str(v).strip() == "" for v in row.values())
+    }
+    total = len(row_numbers)
+    invalid_rows = {e.row_number for e in errors if e.row_number in row_numbers}
+    if any(e.row_number is None or e.row_number == 1 for e in errors):
+        invalid_rows = row_numbers
+    duplicates = {
+        e.row_number for e in errors
+        if e.row_number in row_numbers and e.column == "order_id"
+        and e.cause.startswith("Duplicate order_id")
+    }
+    invalid = len(invalid_rows)
+    return {
+        "total_records": total,
+        "valid_records": total - invalid,
+        "invalid_records": invalid,
+        "duplicate_records": len(duplicates),
+        "manual_correction_records": invalid,
+    }
 

@@ -138,3 +138,30 @@ def test_missing_risk_model_fallback_disables_retry_cleanly() -> None:
     assert plans["D"].parcel_risks == {}
     assert verify_plan_coverage(plans["D"], orders) == []
 
+
+
+def test_slot_review_prefers_feasible_alternative_over_blocked_lowest_risk(monkeypatch):
+    from types import SimpleNamespace as NS
+    from raahi import planning
+    from raahi.fixtures import three_parcel_fixture_orders
+
+    order = replace(three_parcel_fixture_orders()[0], window_start_s=9*3600, window_end_s=18*3600)
+    stop = NS(visit_id="V1", order_ids=[order.order_id], service_start_s=9*3600)
+    route = NS(stops=[stop], rider_id="R1")
+    plan = NS(routes=[route], parcel_risks={order.order_id: NS(
+        slot="morning", failure_prob=0.6, top_factors=())})
+    model = NS(available=True, precompute_slot_scores=lambda orders: {
+        order.order_id: {"afternoon": (0.3,), "evening": (0.1,)}})
+    visit = planning.VisitGroup(
+        visit_id="V1", entrance_id=order.entrance_id, lat=order.lat, lon=order.lon,
+        order_ids=(order.order_id,), total_weight_g=500, service_duration_s=420,
+        earliest_start_s=9*3600, latest_start_s=15*3600, effective_window_end_s=16*3600,
+        entry_time_saved_s=0)
+    monkeypatch.setattr(planning, "_route_to_visit_groups", lambda route: [visit])
+    monkeypatch.setattr(planning, "_route_cost_rs", lambda route, settings: 10)
+    monkeypatch.setattr(planning, "replay_route", lambda *args: NS(is_feasible=True))
+    item, = planning.build_review_queue(plan, [order], model, None, ScenarioSettings())
+    assert item.suggested_slot == "afternoon"
+    assert item.fit_status == "fits_route"
+    assert item.alternatives[1]["status"] == "blocked_by_group_window"
+    assert item.alternatives[1]["slot"] == "evening"

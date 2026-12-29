@@ -89,6 +89,10 @@ class RaahiStorage:
                     prior_attempts INTEGER NOT NULL,
                     prior_failures INTEGER NOT NULL,
                     preferred_slot TEXT NOT NULL,
+                    postal_code TEXT NOT NULL DEFAULT '',
+                    building_ref TEXT NOT NULL DEFAULT '',
+                    floor_ref TEXT NOT NULL DEFAULT '',
+                    landmark_ref TEXT NOT NULL DEFAULT '',
                     confirmed_start_s INTEGER,
                     confirmed_end_s INTEGER,
                     PRIMARY KEY (batch_id, order_id),
@@ -154,6 +158,11 @@ class RaahiStorage:
                 );
                 """
             )
+            # Existing SQLite batches predate these optional anonymised address columns.
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(batch_orders)")}
+            for column in ("postal_code", "building_ref", "floor_ref", "landmark_ref"):
+                if column not in columns:
+                    conn.execute(f"ALTER TABLE batch_orders ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
 
     def save_batch(
         self,
@@ -182,8 +191,10 @@ class RaahiStorage:
                 INSERT INTO batch_orders (
                     batch_id, order_id, date, entrance_id, lat, lon, weight_g,
                     window_start_s, window_end_s, payment, address_type, address_complete,
-                    prior_attempts, prior_failures, preferred_slot, confirmed_start_s, confirmed_end_s
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    prior_attempts, prior_failures, preferred_slot, postal_code,
+                    building_ref, floor_ref, landmark_ref,
+                    confirmed_start_s, confirmed_end_s
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -202,6 +213,10 @@ class RaahiStorage:
                         o.prior_attempts,
                         o.prior_failures,
                         o.preferred_slot,
+                        o.postal_code,
+                        o.building_ref,
+                        o.floor_ref,
+                        o.landmark_ref,
                         o.confirmed_start_s,
                         o.confirmed_end_s,
                     )
@@ -218,6 +233,11 @@ class RaahiStorage:
         with self._tx() as conn:
             row = conn.execute("SELECT value FROM app_state WHERE key = 'active_batch_id'").fetchone()
             return str(row["value"]) if row else None
+
+    def get_batch_source_label(self, batch_id: str) -> str | None:
+        with self._tx() as conn:
+            row = conn.execute("SELECT source_label FROM batches WHERE batch_id = ?", (batch_id,)).fetchone()
+            return str(row["source_label"]) if row else None
 
     def load_batch(self, batch_id: str) -> tuple[dict[str, Any], list[Order], ScenarioSettings] | None:
         with self._tx() as conn:
@@ -243,6 +263,10 @@ class RaahiStorage:
                     prior_attempts=int(r["prior_attempts"]),
                     prior_failures=int(r["prior_failures"]),
                     preferred_slot=r["preferred_slot"],
+                    postal_code=r["postal_code"],
+                    building_ref=r["building_ref"],
+                    floor_ref=r["floor_ref"],
+                    landmark_ref=r["landmark_ref"],
                     confirmed_start_s=r["confirmed_start_s"],
                     confirmed_end_s=r["confirmed_end_s"],
                 )

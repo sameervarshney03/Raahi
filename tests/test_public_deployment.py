@@ -20,6 +20,10 @@ def test_public_demo_startup_cors_and_upload_guard(tmp_path, monkeypatch):
         assert health.status_code == 200
         assert health.json()["order_count"] == 60
         assert health.json()["risk_model_available"] is True
+        token = client.get("/api/v1/customer/tokens").json()["tokens"][0]["token"]
+        tracking = client.get(f"/api/v1/customer/track/{token}").json()
+        assert tracking["dataset_kind"] == "synthetic"
+        assert "Notifications are simulated" in tracking["simulated_notice"]
 
         preflight = client.options(
             "/api/v1/optimise",
@@ -31,6 +35,14 @@ def test_public_demo_startup_cors_and_upload_guard(tmp_path, monkeypatch):
         )
         assert preflight.headers["access-control-allow-origin"] == "https://raahi.example.com"
         assert "x-raahi-session" in preflight.headers["access-control-allow-headers"]
+        unknown_origin = client.options(
+            "/api/v1/optimise",
+            headers={
+                "Origin": "https://unlisted.example.com",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        assert "access-control-allow-origin" not in unknown_origin.headers
         upload = client.post(
             "/api/v1/orders/upload",
             files={"file": ("orders.csv", b"x", "text/csv")},

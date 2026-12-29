@@ -1,11 +1,13 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { CheckCircle2, XCircle, Clock, MapPin } from "lucide-react";
 import {
   useInvalidateAllRaahi,
   useRiderAssignments,
   useRiderOutcomes,
+  useHealth,
 } from "@/hooks/useRaahi";
 import { api, ApiError } from "@/lib/api";
 import { formatInr } from "@/lib/utils";
@@ -34,6 +36,8 @@ export default function RiderViewPage() {
 
   const { data: assignments } = useRiderAssignments("D", "all");
   const { data: outcomes } = useRiderOutcomes();
+  const { data: health } = useHealth();
+  const realGpsBatch = Boolean(health?.gps_available && health?.dataset_kind === "custom");
   const invalidate = useInvalidateAllRaahi();
 
   const riders = assignments?.riders ?? [];
@@ -44,6 +48,10 @@ export default function RiderViewPage() {
     riderId: string,
     status: "delivered" | "failed"
   ) => {
+    if (realGpsBatch) {
+      setFeedback({ type: "err", text: "Use the authenticated real GPS rider view for this batch." });
+      return;
+    }
     setBusyOid(orderId);
     setFeedback(null);
     try {
@@ -87,6 +95,9 @@ export default function RiderViewPage() {
             Mobile-first delivery list · Isolated per-parcel outcomes · Maximum 1 retry per failed parcel.
           </p>
         </div>
+        {health?.gps_available && <Link href="/rider/gps" className="text-sm font-medium text-teal-700 underline">
+          Open authenticated real GPS rider view
+        </Link>}
         <select
           value={activeRider?.rider_id ?? selectedRiderId}
           onChange={(e) => setSelectedRiderId(e.target.value)}
@@ -100,6 +111,9 @@ export default function RiderViewPage() {
           ))}
         </select>
       </div>
+      {realGpsBatch && <p className="rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+        This legacy manifest is read-only for a real GPS batch. Use the authenticated rider view to report outcomes.
+      </p>}
 
       {/* Actuals Summary (strictly separate from predicted savings) */}
       <Card className="p-3 bg-slate-50">
@@ -265,7 +279,7 @@ export default function RiderViewPage() {
                         <Button
                           size="sm"
                           variant="primary"
-                          disabled={busyOid === parcel.order_id}
+                          disabled={realGpsBatch || busyOid === parcel.order_id}
                           onClick={() =>
                             handleRecord(parcel.order_id, activeRider.rider_id, "delivered")
                           }
@@ -293,7 +307,7 @@ export default function RiderViewPage() {
                         <Button
                           size="sm"
                           variant="danger"
-                          disabled={busyOid === parcel.order_id}
+                          disabled={realGpsBatch || busyOid === parcel.order_id}
                           onClick={() =>
                             handleRecord(parcel.order_id, activeRider.rider_id, "failed")
                           }
