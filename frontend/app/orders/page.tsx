@@ -474,7 +474,7 @@ export default function OrdersPage() {
         <div>
           <h1 className="text-xl font-semibold text-slate-900">Orders Management</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Upload daily CSV batches with strict schema validation, preview rows, and inspect delivery windows.
+            Upload your order CSV, review its details and create a delivery plan.
           </p>
         </div>
 
@@ -830,31 +830,10 @@ export default function OrdersPage() {
         </CardContent>
       </Card>
 
-      {/* Real-World Dataset Schema Templates Strip */}
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 bg-white border border-slate-200 rounded-md px-3 py-2">
-        <span className="font-medium text-slate-800">Data Templates (only orders CSV import is available):</span>
-        {(
-          [
-            ["orders", "orders_template.csv"],
-            ["historical_attempts", "historical_attempts_template.csv"],
-            ["riders", "riders_template.csv"],
-            ["delivery_outcomes", "delivery_outcomes_template.csv"],
-          ] as const
-        ).map(([kind, label]) => (
-          <a
-            key={kind}
-            href={api.realTemplateUrl(kind)}
-            download
-            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-teal-800 hover:bg-slate-100"
-          >
-            <Download className="h-3 w-3" /> {label}
-          </a>
-        ))}
-      </div>
 
       <Card>
         <CardHeader className="py-3">
-          <CardTitle>Rider Manifest Preflight</CardTitle>
+          <CardTitle>Check rider list</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2 text-xs text-slate-700">
           <p>Check a rider CSV for roster errors. This does not import riders or change the active plan.</p>

@@ -95,7 +95,7 @@ export default function OverviewPage() {
           <p className="text-xs text-slate-500 mt-0.5">
             {scenarios?.active_meta.batch_name ?? "Active batch"} · Date:{" "}
             {scenarios?.active_meta.planning_date ?? "—"} · Comparison baseline:{" "}
-            <b>S1 (Sequential Time-Aware NN)</b> vs <b>Plan D</b> · Payment:{" "}
+            <b>Standard route (S1)</b> vs <b>Plan D</b> · Payment:{" "}
             <b>{compare ? (compare.payment_model === "fixed_shift" ? "Fixed Shift" : "Active Route") : "—"}</b>
           </p>
         </div>
@@ -200,7 +200,7 @@ export default function OverviewPage() {
         <Card className="xl:col-span-7 overflow-hidden">
           <CardHeader className="flex flex-row items-center justify-between">
             <div>
-              <CardTitle>Active Hub Route Map (Plan D)</CardTitle>
+              <CardTitle>Optimised delivery routes</CardTitle>
               <p className="text-xs text-slate-500 mt-0.5">
                 {geometry?.matrix_source ?? "Loading matrix..."}
               </p>
@@ -309,7 +309,7 @@ export default function OverviewPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Operational Activity &amp; Plan Snapshots</CardTitle>
+            <CardTitle>Delivery plan history</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
             <div className="overflow-x-auto">

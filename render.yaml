@@ -14,7 +14,7 @@ services:
       - key: RAAHI_PUBLIC_DEMO
         value: "1"
       - key: RAAHI_ALLOW_CSV_UPLOADS
-        value: "0"
+        value: "1"
       - key: RAAHI_GPS_ENABLED
         value: "0"
       - key: RAAHI_GPS_ALLOW_HTTP_LOOPBACK

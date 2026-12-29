@@ -378,7 +378,7 @@ export default function LiveOperationsPage() {
             <Badge variant="neutral">ID: {sim?.sim_id ?? "—"}</Badge>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Backend-authoritative simulation clock, smooth route-geometry interpolation, 7 live disruptions, and rolling-horizon rescue.
+            Demo of rider movement, delivery events and route recovery. This is a simulation, not live GPS tracking.
           </p>
         </div>
 
@@ -564,7 +564,7 @@ export default function LiveOperationsPage() {
           <Card className="overflow-hidden">
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 py-2.5">
               <div>
-                <CardTitle>Live Bengaluru Fleet Telemetry Map</CardTitle>
+                <CardTitle>Simulated rider locations</CardTitle>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   Click any moving rider pill (`R1`–`R4`) to inspect position, load capacity, next ETA, and operating cost.
                 </p>
@@ -595,7 +595,7 @@ export default function LiveOperationsPage() {
           {/* Compact Fleet Status Table */}
           <Card>
             <CardHeader className="py-2.5">
-              <CardTitle>Active Fleet Snapshot</CardTitle>
+              <CardTitle>Rider status</CardTitle>
             </CardHeader>
             <CardContent className="p-0 overflow-x-auto">
               <table className="w-full text-xs">
@@ -1155,7 +1155,7 @@ export default function LiveOperationsPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card>
           <CardHeader className="py-2.5 flex flex-row items-center justify-between gap-2">
-            <CardTitle>Customer Portal Links &amp; Incoming Requests</CardTitle>
+            <CardTitle>Customer requests and tracking links</CardTitle>
             {custTokens?.tokens?.[0] && (
               <Link
                 href={`/customer/track/${custTokens.tokens[0].token}`}
@@ -1202,7 +1202,7 @@ export default function LiveOperationsPage() {
 
         <Card>
           <CardHeader className="py-2.5">
-            <CardTitle>Live Operational Timeline</CardTitle>
+            <CardTitle>Delivery event history</CardTitle>
           </CardHeader>
           <CardContent className="max-h-64 overflow-y-auto space-y-1.5 text-xs">
             {(sim?.timeline ?? []).map((ev) => (

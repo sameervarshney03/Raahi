@@ -1220,7 +1220,14 @@ class RaahiService:
             plans: dict[str, PlanResult] = ctx["plans"]
             c_cnt: int = ctx["contact_count"]
 
-            # Ensure current scenario S1 and D reflect user's chosen payment model toggle consistently
+            # A current-scenario projection must use the very same settings as the cost simulator.
+            # Historical and custom projections are separate what-if calculations.
+            if req_data.source_mode == "current_scenario":
+                req_data = replace(req_data, payment_model=settings.payment_model,
+                                   retry_cost_rs=settings.retry_cost_rs,
+                                   current_cost_per_delivery_rs=None,
+                                   current_failure_rate_pct=None,
+                                   custom_saving_per_order_rs=None)
             eval_settings = replace(settings, payment_model=req_data.payment_model)
             bd_s1 = compute_plan_cost(plans["S1"], len(orders), 0, eval_settings, risk_available=rb.available)
             bd_d = compute_plan_cost(plans["D"], len(orders), c_cnt, eval_settings, risk_available=rb.available)

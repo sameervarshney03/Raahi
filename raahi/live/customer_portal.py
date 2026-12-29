@@ -169,7 +169,7 @@ def handle_customer_action(
             sim_state,
             rb,
             event_type="customer_unavailable",
-            params={"order_id": oid, "new_start_ist": cs, "new_end_ist": ce},
+            params={"order_id": oid, "new_start_ist": cs, "new_end_ist": ce, "customer_action": "confirm_availability"},
         )
         replan_proposal = res.get("proposal")
 
@@ -198,7 +198,7 @@ def handle_customer_action(
             sim_state,
             rb,
             event_type="customer_unavailable",
-            params={"order_id": oid, "new_start_ist": cs, "new_end_ist": ce},
+            params={"order_id": oid, "new_start_ist": cs, "new_end_ist": ce, "customer_action": "request_slot"},
         )
         replan_proposal = res.get("proposal")
 

@@ -30,6 +30,7 @@ const FAILURE_REASONS = [
 
 export default function RiderViewPage() {
   const [selectedRiderId, setSelectedRiderId] = useState("R1");
+  const [showAllStops, setShowAllStops] = useState(false);
   const [selectedReason, setSelectedReason] = useState<Record<string, string>>({});
   const [busyOid, setBusyOid] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -48,6 +49,7 @@ export default function RiderViewPage() {
     riderId: string,
     status: "delivered" | "failed"
   ) => {
+    if (busyOid) return;
     if (realGpsBatch) {
       setFeedback({ type: "err", text: "Use the authenticated real GPS rider view for this batch." });
       return;
@@ -85,14 +87,20 @@ export default function RiderViewPage() {
   );
   const currentStop = remainingStops[0];
   const nextStop = remainingStops[1];
+  const allParcels = stops.flatMap(stop => stop.parcels);
+  const delivered = allParcels.filter(p => p.delivery_status === "delivered").length;
+  const closedFailed = allParcels.filter(p => p.delivery_status === "failed" && p.attempts.length >= 2).length;
+  const outstanding = allParcels.length - delivered - closedFailed;
+  const progress = allParcels.length ? Math.round((delivered + closedFailed) / allParcels.length * 100) : 0;
+  const displayedStops = showAllStops ? stops : remainingStops;
 
   return (
     <div className="space-y-4 max-w-2xl mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">Rider Handover Manifest</h1>
+          <h1 className="text-xl font-semibold text-slate-900">My deliveries</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Mobile-first delivery list · Isolated per-parcel outcomes · Maximum 1 retry per failed parcel.
+            Your delivery stops in order. One retry is available for each failed parcel.
           </p>
         </div>
         {health?.gps_available && <Link href="/rider/gps" className="text-sm font-medium text-teal-700 underline">
@@ -101,7 +109,7 @@ export default function RiderViewPage() {
         <select
           value={activeRider?.rider_id ?? selectedRiderId}
           onChange={(e) => setSelectedRiderId(e.target.value)}
-          className="h-9 rounded-md border border-slate-300 bg-white px-3 text-sm font-medium"
+          className="min-h-11 w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium"
           aria-label="Select Rider"
         >
           {riders.map((r) => (
@@ -115,41 +123,34 @@ export default function RiderViewPage() {
         This legacy manifest is read-only for a real GPS batch. Use the authenticated rider view to report outcomes.
       </p>}
 
-      {/* Actuals Summary (strictly separate from predicted savings) */}
-      <Card className="p-3 bg-slate-50">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-          <div>
-            <div className="text-slate-500">Completed</div>
-            <div className="text-base font-semibold text-slate-900">
-              {outcomes?.actuals.completed_orders ?? 0} / {outcomes?.actuals.total_orders ?? 0}
-            </div>
-          </div>
-          <div>
-            <div className="text-slate-500">Outstanding</div>
-            <div className="text-base font-semibold text-slate-900">
-              {outcomes?.actuals.outstanding_orders ?? 0}
-            </div>
-          </div>
-          <div>
-            <div className="text-slate-500">1st Attempt Fails</div>
-            <div className="text-base font-semibold text-amber-700">
-              {outcomes?.actuals.failed_first_attempts ?? 0}
-            </div>
-          </div>
-          <div>
-            <div className="text-slate-500">Closed Actual / Order</div>
-            <div className="text-base font-semibold text-teal-700">
-              {outcomes?.actuals.is_closed_batch
-                ? formatInr(outcomes.actuals.actual_cost_per_completed_order_rs)
-                : "Batch Open"}
-            </div>
-          </div>
+      {activeRider && <section aria-label="Selected rider progress" className="rounded-xl bg-slate-900 p-4 text-white">
+        <div className="flex items-center justify-between gap-2">
+          <div><p className="text-xs text-slate-300">Rider {activeRider.rider_id}</p><h2 className="text-lg font-semibold">Delivery progress</h2></div>
+          <span className="text-lg font-semibold tabular-nums">{progress}%</span>
         </div>
-      </Card>
+        <div role="progressbar" aria-label="Parcels closed" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} className="mt-3 h-2 rounded-full bg-slate-700 overflow-hidden">
+          <div className="h-full rounded-full bg-teal-400" style={{width: progress + "%"}}/>
+        </div>
+        <div className="mt-4 grid grid-cols-3 gap-2 text-sm">
+          <div><strong className="block text-xl">{delivered}<span className="text-sm text-slate-300">/{allParcels.length}</span></strong><span className="text-slate-300">Delivered</span></div>
+          <div><strong className="block text-xl">{outstanding}</strong><span className="text-slate-300">Remaining</span></div>
+          <div><strong className="block text-xl">{closedFailed}</strong><span className="text-slate-300">Failed</span></div>
+        </div>
+      </section>}
+      <details className="rounded-lg border bg-white p-3 text-xs text-slate-600">
+        <summary className="cursor-pointer font-medium">All riders: batch summary</summary>
+        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div>Completed <strong className="block">{outcomes?.actuals.completed_orders ?? "-"} / {outcomes?.actuals.total_orders ?? "-"}</strong></div>
+          <div>Outstanding <strong className="block">{outcomes?.actuals.outstanding_orders ?? "-"}</strong></div>
+          <div>First attempt failures <strong className="block">{outcomes?.actuals.failed_first_attempts ?? "-"}</strong></div>
+          <div>Actual cost per completed order <strong className="block">{outcomes?.actuals.is_closed_batch ? formatInr(outcomes.actuals.actual_cost_per_completed_order_rs) : "Batch open"}</strong></div>
+        </div>
+      </details>
 
       {feedback && (
         <div
-          className={`rounded-md border px-3 py-2 text-xs font-medium ${
+          role="status" aria-live="polite"
+          className={`rounded-md border px-3 py-2 text-sm font-medium ${
             feedback.type === "ok"
               ? "border-teal-200 bg-teal-50 text-teal-900"
               : "border-red-200 bg-red-50 text-red-800"
@@ -161,9 +162,9 @@ export default function RiderViewPage() {
 
       {/* Current & Next Stop Highlight */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Card className="p-3 border-teal-200 bg-teal-50/40">
+        <Card className="p-4 border-teal-300 bg-teal-50">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-teal-800">
-            Current Stop
+            Current stop
           </div>
           {currentStop ? (
             <div className="mt-1">
@@ -182,7 +183,7 @@ export default function RiderViewPage() {
 
         <Card className="p-3">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Next Stop ({remainingStops.length} remaining)
+            Next stop ({Math.max(0, remainingStops.length - 1)} after current)
           </div>
           {nextStop ? (
             <div className="mt-1">
@@ -202,11 +203,18 @@ export default function RiderViewPage() {
         </Card>
       </div>
 
-      {/* Ordered Delivery Sequence */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold text-slate-900">Delivery stops</h2>
+        <div className="flex gap-1 rounded-lg border bg-white p-1">
+          <button type="button" aria-pressed={!showAllStops} onClick={() => setShowAllStops(false)} className="rounded px-3 py-2 text-sm aria-pressed:bg-teal-700 aria-pressed:text-white">Remaining ({remainingStops.length})</button>
+          <button type="button" aria-pressed={showAllStops} onClick={() => setShowAllStops(true)} className="rounded px-3 py-2 text-sm aria-pressed:bg-teal-700 aria-pressed:text-white">All ({stops.length})</button>
+        </div>
+      </div>
+      {!displayedStops.length && <p className="rounded-lg border bg-white p-4 text-sm text-slate-600">{activeRider ? "No remaining stops for this rider." : "No rider assignments available yet."}</p>}
       <div className="space-y-3">
-        {stops.map((stop) => (
-          <Card key={stop.visit_id}>
-            <CardHeader className="py-2.5 px-3.5 flex flex-row items-center justify-between">
+        {displayedStops.map((stop) => (
+          <Card key={stop.visit_id} className={currentStop?.visit_id === stop.visit_id ? "border-teal-400 ring-1 ring-teal-200" : ""}>
+            <CardHeader className="py-3 px-4 flex flex-row flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Badge variant="navy">Stop {stop.sequence}</Badge>
                 <span className="text-sm font-semibold text-slate-900 flex items-center gap-1">
@@ -222,7 +230,7 @@ export default function RiderViewPage() {
             <CardContent className="p-3 space-y-2.5">
               {stop.parcels.length > 1 && (
                 <div className="text-[11px] text-teal-800 bg-teal-50 rounded px-2 py-1">
-                  Shared entrance ({stop.parcels.length} parcels · {stop.visit_weight_g} g). Handover statuses are recorded individually.
+                  Shared entrance ({stop.parcels.length} parcels · {stop.visit_weight_g} g). Mark each parcel separately.
                 </div>
               )}
 
@@ -235,12 +243,12 @@ export default function RiderViewPage() {
                 return (
                   <div
                     key={parcel.order_id}
-                    className="rounded-md border border-slate-200 p-2.5 space-y-2"
+                    className="rounded-lg border border-slate-200 p-3 space-y-3"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <span className="text-sm font-semibold text-slate-900">{parcel.order_id}</span>
-                        <span className="ml-2 text-xs text-slate-500">
+                        <span className="block text-xs text-slate-500">
                           {parcel.weight_g} g · {parcel.payment} · {parcel.address_type}
                         </span>
                       </div>
@@ -256,9 +264,9 @@ export default function RiderViewPage() {
                         {parcel.delivery_status === "delivered"
                           ? "Delivered"
                           : parcel.attempts.length >= 2 && parcel.delivery_status === "failed"
-                          ? "Closed Failed"
+                          ? "Failed - no retries"
                           : isRetry
-                          ? "1st Failed (1 Retry Left)"
+                          ? "Retry available"
                           : "Pending"}
                       </Badge>
                     </div>
@@ -275,15 +283,15 @@ export default function RiderViewPage() {
                     )}
 
                     {canAct && (
-                      <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                      <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
                         <Button
                           size="sm"
                           variant="primary"
-                          disabled={realGpsBatch || busyOid === parcel.order_id}
+                          disabled={realGpsBatch || busyOid !== null}
                           onClick={() =>
                             handleRecord(parcel.order_id, activeRider.rider_id, "delivered")
                           }
-                          className="flex-1"
+                          className="min-h-11 text-sm w-full sm:col-span-2"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           {isRetry ? "Mark Retry Delivered" : "Mark Delivered"}
@@ -296,7 +304,8 @@ export default function RiderViewPage() {
                               [parcel.order_id]: e.target.value,
                             }))
                           }
-                          className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs flex-1"
+                          aria-label={`Failure reason for ${parcel.order_id}`}
+                          className="min-h-11 rounded-md border border-slate-300 bg-white px-2 text-sm w-full"
                         >
                           {FAILURE_REASONS.map((r) => (
                             <option key={r} value={r}>
@@ -307,7 +316,8 @@ export default function RiderViewPage() {
                         <Button
                           size="sm"
                           variant="danger"
-                          disabled={realGpsBatch || busyOid === parcel.order_id}
+                          className="min-h-11 text-sm w-full"
+                          disabled={realGpsBatch || busyOid !== null}
                           onClick={() =>
                             handleRecord(parcel.order_id, activeRider.rider_id, "failed")
                           }

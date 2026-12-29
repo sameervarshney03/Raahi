@@ -165,3 +165,12 @@ def test_slot_review_prefers_feasible_alternative_over_blocked_lowest_risk(monke
     assert item.fit_status == "fits_route"
     assert item.alternatives[1]["status"] == "blocked_by_group_window"
     assert item.alternatives[1]["slot"] == "evening"
+
+    # A confirmation may reduce the score below the review threshold. Keep it
+    # in the queue so the confirmed count and filter reflect the saved plan.
+    confirmed = replace(order, confirmed_start_s=9*3600, confirmed_end_s=11*3600)
+    plan.parcel_risks[order.order_id] = NS(slot="morning", failure_prob=0.1, top_factors=())
+    item, = planning.build_review_queue(plan, [confirmed], model, None, ScenarioSettings())
+    assert item.confirmed and item.current_prob == 0.1
+    assert item.suggested_slot is None
+    assert "confirmed" in item.fit_reason
