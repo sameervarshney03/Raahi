@@ -113,7 +113,7 @@ export default function OverviewPage() {
       </div>
 
       {compare && planD && <section aria-label="Dispatch priorities" className="rounded-lg border bg-white p-4">
-        <h2 className="text-sm font-semibold">Dispatch priorities · Plan D · v{compare.snapshot_version}</h2>
+        <h2 className="text-sm font-semibold">Dispatch priorities Â· Plan D Â· v{compare.snapshot_version}</h2>
         {compare.stale_plans ? <Link href="/simulator" className="text-sm text-amber-800 underline">
           Plan settings changed. Recalculate before dispatch.
         </Link> : <div className="mt-3 grid gap-3 text-sm md:grid-cols-3">
@@ -287,7 +287,7 @@ export default function OverviewPage() {
                         {preventionAction(q) === "Confirm availability" ? `${q.suggested_slot} (${q.suggested_window_ist})` : "Manual review"}
                       </td>
                       <td className="px-3 py-2 text-right font-medium text-teal-700 tabular-nums">
-                        {preventionAction(q) === "Confirm availability" ? formatInr(q.avoidable_retry_rs) : "—"}
+                        {preventionAction(q) === "Confirm availability" ? formatInr(q.avoidable_retry_rs) : "â€”"}
                       </td>
                     </tr>
                   ))}

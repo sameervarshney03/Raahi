@@ -196,7 +196,7 @@ export default function RoutePlannerPage() {
       {workload && (
         <Card>
           <CardHeader>
-            <CardTitle>Rider workload review · Plan {planKey}</CardTitle>
+            <CardTitle>Rider workload review Â· Plan {planKey}</CardTitle>
           </CardHeader>
           <CardContent>
             {compare?.stale_plans && <p className="mb-2 text-xs text-amber-700">Plan is stale. Recalculate before using this review.</p>}

@@ -294,7 +294,7 @@ export default function CostSimulatorPage() {
       </div>
 
       {detail?.rows && <Card>
-        <CardHeader><CardTitle>Where the cost changes · {compare?.primary_baseline} to D</CardTitle></CardHeader>
+        <CardHeader><CardTitle>Where the cost changes Â· {compare?.primary_baseline} to D</CardTitle></CardHeader>
         <CardContent className="space-y-3">
           <p className="text-sm">Across {detail.count} orders, Plan D costs {formatInr(Math.abs(detail.total))}
             {detail.total < 0 ? " more" : detail.total > 0 ? " less" : " extra"}.

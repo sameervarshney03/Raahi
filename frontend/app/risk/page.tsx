@@ -309,7 +309,7 @@ export default function FailurePredictionPage() {
                           {!!q.alternatives?.length && <details className="mt-1">
                             <summary className="cursor-pointer text-blue-800">Compare lower-risk slots</summary>
                             {q.alternatives.map(option => <div key={option.slot} className="mt-2 border-t pt-1">
-                              <strong>{option.window} IST · {(option.probability * 100).toFixed(1)}% risk</strong>
+                              <strong>{option.window} IST Â· {(option.probability * 100).toFixed(1)}% risk</strong>
                               <p>{option.reason}</p>
                             </div>)}
                           </details>}
