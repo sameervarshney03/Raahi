@@ -57,6 +57,12 @@ export default function OverviewPage() {
   const { data: snapshots } = useSnapshots();
   const invalidate = useInvalidateAllRaahi();
   const [busy, setBusy] = React.useState(false);
+  const [showDemoSettings, setShowDemoSettings] = React.useState(false);
+  const [seed, setSeed] = React.useState("42");
+  const [orderCount, setOrderCount] = React.useState("60");
+  const [loadMessage, setLoadMessage] = React.useState<{ error: boolean; text: string } | null>(null);
+  const validDemo = seed.trim() !== "" && Number.isInteger(Number(seed)) && Number(seed) >= 0 && Number(seed) <= 999999
+    && orderCount.trim() !== "" && Number.isInteger(Number(orderCount)) && Number(orderCount) >= 20 && Number(orderCount) <= 100;
 
   const planD = compare?.plans.find((p) => p.plan_key === "D");
   const costs = compare && explainSavings(compare);
@@ -76,11 +82,25 @@ export default function OverviewPage() {
       Contact: p.contact_rs,
     })) ?? [];
 
-  const handleLoadDemo = async () => {
+  const handleLoadDemo = async (standard = false) => {
+    if (busy || (!standard && !validDemo)) return;
+    if (!window.confirm(standard
+      ? "Reset this session to the original demo? Current orders, simulation progress and saved plans will be cleared."
+      : "Load a new synthetic batch? This replaces the active orders and starts a fresh simulation.")) return;
     setBusy(true);
+    setLoadMessage(null);
     try {
-      await api.resetDemo();
+      if (standard) {
+        await api.resetDemo();
+        setSeed("42");
+        setOrderCount("60");
+      } else {
+        await api.loadDemo("demo60", Number(seed), Number(orderCount));
+      }
       await invalidate();
+      setLoadMessage({ error: false, text: "Demo loaded. Open the route planner to review the new plan." });
+    } catch (err) {
+      setLoadMessage({ error: true, text: err instanceof Error ? err.message : "Could not load demo. Please retry." });
     } finally {
       setBusy(false);
     }
@@ -100,9 +120,12 @@ export default function OverviewPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button size="sm" variant="outline" onClick={handleLoadDemo} disabled={busy}>
+          <Button size="sm" variant="outline" onClick={() => handleLoadDemo(true)} disabled={busy}>
             <RotateCcw className="h-3.5 w-3.5" />
-            Load 60-Order Demo
+            Reset demo
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setShowDemoSettings(v => !v)} aria-expanded={showDemoSettings} disabled={busy}>
+            Customize demo
           </Button>
           <Link href="/routes">
             <Button size="sm" variant="primary">
@@ -111,6 +134,30 @@ export default function OverviewPage() {
           </Link>
         </div>
       </div>
+
+      {showDemoSettings && <Card>
+        <CardHeader><CardTitle>Generate a synthetic order batch</CardTitle></CardHeader>
+        <CardContent>
+          <form className="flex flex-wrap items-end gap-3" onSubmit={e => { e.preventDefault(); void handleLoadDemo(); }}>
+            <label className="text-sm flex flex-col gap-1">Order count
+              <input type="number" min={20} max={100} step={1} required value={orderCount}
+                onChange={e => setOrderCount(e.target.value)} disabled={busy}
+                className="h-9 rounded-md border border-slate-300 px-3 w-36" />
+            </label>
+            <label className="text-sm flex flex-col gap-1">Random seed
+              <input type="number" min={0} max={999999} step={1} required value={seed}
+                onChange={e => setSeed(e.target.value)} disabled={busy}
+                className="h-9 rounded-md border border-slate-300 px-3 w-36" />
+            </label>
+            <Button type="button" variant="outline" size="sm" disabled={busy}
+              onClick={() => setSeed(String(Math.floor(Math.random() * 1000000)))}>Randomize seed</Button>
+            <Button type="submit" variant="primary" disabled={busy || !validDemo}>{busy ? "Generating routes..." : "Generate & plan"}</Button>
+          </form>
+          <p className="mt-3 text-xs text-slate-600">Same seed and count reproduce the same orders. Custom batches use estimated road distances; the original 60-order, seed-42 demo uses its cached road data. Larger batches may exceed the four-rider capacity.</p>
+        </CardContent>
+      </Card>}
+      {loadMessage && <p role={loadMessage.error ? "alert" : "status"} className={loadMessage.error ? "text-sm text-red-700" : "text-sm text-teal-700"}>{loadMessage.text}</p>}
+      {busy && <p role="status" className="text-sm text-slate-600">Preparing the new batch and route plans. Please wait.</p>}
 
       {compare && planD && <section aria-label="Dispatch priorities" className="rounded-lg border bg-white p-4">
         <h2 className="text-sm font-semibold">Dispatch priorities · Plan D · v{compare.snapshot_version}</h2>

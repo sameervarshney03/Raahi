@@ -133,7 +133,9 @@ def health_check(svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
 
 @router.post("/demo/load")
 def load_demo(req: DemoLoadRequest, svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
-    bid = svc.load_demo_batch(fixture=req.fixture, seed=req.seed)
+    if req.order_count is not None and req.fixture != "demo60":
+        raise HTTPException(status_code=422, detail="Order count is only configurable for the Bengaluru demo.")
+    bid = svc.load_demo_batch(fixture=req.fixture, seed=req.seed, order_count=req.order_count or 60)
     ctx = svc.get_active_context(batch_id=bid)
     return {
         "batch_id": bid,
@@ -1222,7 +1224,7 @@ def restore_previous_disruption_plan(svc: RaahiService = Depends(get_service)) -
 
 @router.get("/customer/tokens")
 def list_customer_tokens(svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
-    return {"tokens": svc.list_customer_demo_tokens()}
+    return svc.customer_token_batch()
 
 
 @router.get("/customer/track/{token}")

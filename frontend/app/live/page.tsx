@@ -11,7 +11,6 @@ import {
   CheckCircle2,
   XCircle,
   Clock,
-  Truck,
   Sparkles,
   ExternalLink,
   Undo2,
@@ -74,6 +73,8 @@ export default function LiveOperationsPage() {
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [selectedRider, setSelectedRider] = useState<string>("all");
   const [showDemoPanel, setShowDemoPanel] = useState<boolean>(false);
+  const [customerOrder, setCustomerOrder] = useState("");
+  const [customerSearch, setCustomerSearch] = useState("");
   const previousSimId = useRef<string | undefined>(undefined);
 
   useEffect(() => {
@@ -82,6 +83,8 @@ export default function LiveOperationsPage() {
       setBanner(null);
       disruptionAttempt.current = null;
       setSelectedRider("all");
+      setCustomerOrder("");
+      setCustomerSearch("");
     }
     previousSimId.current = sim.sim_id;
   }, [sim?.sim_id]);
@@ -165,7 +168,10 @@ export default function LiveOperationsPage() {
   };
 
   const hubWaitingIds = sim?.hub_waiting_order_ids ?? [];
-  const pendingOrderOptions = (custTokens?.tokens ?? []).filter((t) => {
+  const currentTokens = custTokens?.batch_id === sim?.batch_id ? (custTokens?.tokens ?? []) : [];
+  const matchingTokens = currentTokens.filter(t => t.order_id.toLowerCase().includes(customerSearch.trim().toLowerCase()));
+  const selectedCustomer = matchingTokens.find(t => t.order_id === customerOrder) ?? matchingTokens[0];
+  const pendingOrderOptions = currentTokens.filter((t) => {
     const status = sim?.order_statuses?.[t.order_id] ?? t.status;
     return status === "pending" || (disruptionType === "order_cancellation"
       && status === "unassigned" && hubWaitingIds.includes(t.order_id));
@@ -177,6 +183,7 @@ export default function LiveOperationsPage() {
     action: "start" | "pause" | "resume" | "reset" | "next_event" | "set_speed",
     speed?: 1 | 2 | 5 | 10 | 60
   ) => {
+    if (action === "reset" && !window.confirm("Restart this simulation? Simulated delivery progress and disruptions will be cleared; the order batch stays active.")) return;
     if (!beginAction()) return;
     setBanner(null);
     try {
@@ -294,6 +301,7 @@ export default function LiveOperationsPage() {
   };
 
   const handleDemoStep = async (stepNum: number) => {
+    if (stepNum === 1 && !window.confirm("Start the guided 60-order demo? This replaces the current active batch.")) return;
     if (!beginAction()) return;
     setBanner(null);
     try {
@@ -314,6 +322,7 @@ export default function LiveOperationsPage() {
   };
 
   const handleDemoReset = async () => {
+    if (!window.confirm("Reset to the original 60-order demo? Current session orders, saved plans and simulation progress will be cleared.")) return;
     if (!beginAction()) return;
     setBanner(null);
     try {
@@ -383,7 +392,7 @@ export default function LiveOperationsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {(sim?.status === "idle" || sim?.status === "completed") && (
+          {sim?.status === "idle" && (
             <Button size="sm" variant="primary" onClick={() => runControl("start")} disabled={busy || clockHeld}>
               <Play className="h-3.5 w-3.5" /> Start
             </Button>
@@ -398,19 +407,22 @@ export default function LiveOperationsPage() {
               <Play className="h-3.5 w-3.5" /> Resume
             </Button>
           )}
-          <Button size="sm" variant="outline" onClick={() => runControl("next_event")} disabled={busy || clockHeld}>
+          <Button size="sm" variant="outline" onClick={() => runControl("next_event")} disabled={busy || clockHeld || sim.status === "running" || sim.status === "completed"} title="Pause first to advance one event">
             <StepForward className="h-3.5 w-3.5" /> Next Event
           </Button>
           <Button size="sm" variant="outline" onClick={() => runControl("reset")} disabled={busy}>
-            <RotateCcw className="h-3.5 w-3.5" /> Reset
+            <RotateCcw className="h-3.5 w-3.5" /> Restart simulation
           </Button>
-          <div className="inline-flex rounded-md border border-slate-300 bg-white overflow-hidden">
+          <span className="text-xs text-slate-500">Speed</span>
+          <div role="group" aria-label="Simulation speed" className="inline-flex rounded-md border border-slate-300 bg-white overflow-hidden">
             {SPEEDS.map((sp) => (
               <button
                 key={sp}
                 type="button"
                 onClick={() => runControl("set_speed", sp)}
-                disabled={busy}
+                aria-pressed={sim.speed === sp}
+                title={sp + " simulated seconds per real second"}
+                disabled={busy || sim.status === "completed"}
                 className={`px-2 py-1.5 text-xs font-medium cursor-pointer border-r last:border-r-0 border-slate-200 ${
                   sim?.speed === sp
                     ? "bg-[#0B1F3A] text-white"
@@ -426,11 +438,13 @@ export default function LiveOperationsPage() {
             variant={showDemoPanel ? "primary" : "outline"}
             onClick={() => setShowDemoPanel((v) => !v)}
           >
-            <Sparkles className="h-3.5 w-3.5" /> Demo Mode
+            <Sparkles className="h-3.5 w-3.5" /> Guided demo
           </Button>
         </div>
       </div>
 
+      {sim.status === "completed" && <p role="status" className="rounded-md bg-teal-50 p-3 text-sm text-teal-900">Simulation complete. Restart to run the same batch again.</p>}
+      {sim.status === "running" && <p className="text-xs text-slate-600">Pause to step through individual delivery events.</p>}
       {banner && (
         <div
           className={`rounded-md border px-4 py-2.5 text-xs flex items-center justify-between gap-2 ${
@@ -452,7 +466,7 @@ export default function LiveOperationsPage() {
           <CardHeader className="flex flex-row items-center justify-between gap-2 border-teal-200/70">
             <div>
               <CardTitle>Hackathon Demo Mode (12-Step Interactive Walkthrough)</CardTitle>
-              <p className="text-[11px] text-slate-600 mt-0.5">{demoMode.scenario_selection_note}</p>
+              <p className="text-[11px] text-slate-600 mt-0.5">Uses the original 60-order demo. Step 1 replaces the active batch. Follow the steps in order.</p>
             </div>
             <Button size="sm" variant="outline" onClick={handleDemoReset} disabled={busy}>
               <RotateCcw className="h-3.5 w-3.5" /> Reset Demo State
@@ -466,7 +480,7 @@ export default function LiveOperationsPage() {
                   key={s.step}
                   type="button"
                   onClick={() => handleDemoStep(s.step)}
-                  disabled={busy || (clockHeld && (s.step === 6 || s.step === 12))}
+                  disabled={busy || s.step !== demoMode.current_step + 1 || (clockHeld && (s.step === 6 || s.step === 12))}
                   className={`text-left rounded-md border p-2 text-xs transition-colors cursor-pointer ${
                     demoMode.current_step === s.step
                       ? "border-teal-600 bg-white shadow-xs ring-1 ring-teal-500"
@@ -651,10 +665,11 @@ export default function LiveOperationsPage() {
           <Card>
             <CardHeader className="py-2.5">
               <CardTitle className="flex items-center gap-2">
-                <ShieldAlert className="h-4 w-4 text-amber-600" /> Disruption Control Centre
+                <ShieldAlert className="h-4 w-4 text-amber-600" /> Simulate a disruption
               </CardTitle>
             </CardHeader>
             <CardContent>
+              <p className="mb-3 text-xs text-slate-600">Test how Raahi responds to an incident. These controls create simulated events, not real-world reports.</p>
               <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
                 <div className="font-semibold">Temporary traffic assumptions</div>
                 <p className="mt-1">Dispatcher-entered simulation, not a live traffic feed. Overlapping areas use the highest multiplier. Cleared conditions affect future route calculations.</p>
@@ -1156,33 +1171,30 @@ export default function LiveOperationsPage() {
         <Card>
           <CardHeader className="py-2.5 flex flex-row items-center justify-between gap-2">
             <CardTitle>Customer requests and tracking links</CardTitle>
-            {custTokens?.tokens?.[0] && (
-              <Link
-                href={`/customer/track/${custTokens.tokens[0].token}`}
-                target="_blank"
-                className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:underline"
-              >
-                Open Sample Portal ({custTokens.tokens[0].order_id}) <ExternalLink className="h-3 w-3" />
-              </Link>
-            )}
+            <Badge variant="neutral">{currentTokens.length} orders</Badge>
           </CardHeader>
           <CardContent className="space-y-3 text-xs">
-            <div className="flex flex-wrap gap-1.5">
-              {(custTokens?.tokens ?? []).slice(0, 6).map((t) => (
-                <Link
-                  key={t.token}
-                  href={`/customer/track/${t.token}`}
-                  target="_blank"
-                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 hover:bg-slate-100"
-                >
-                  <Truck className="h-3 w-3 text-slate-500" />
-                  <span>{t.order_id}</span>
-                </Link>
-              ))}
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="flex-1 min-w-32">Search order ID
+                <input type="search" value={customerSearch} onChange={e => setCustomerSearch(e.target.value)}
+                  placeholder="e.g. A120" className="mt-1 block w-full h-9 rounded-md border border-slate-300 px-2 text-sm" />
+              </label>
+              <label className="flex-1 min-w-40">Choose order
+                <select value={selectedCustomer?.order_id ?? ""} onChange={e => setCustomerOrder(e.target.value)}
+                  disabled={!matchingTokens.length} className="mt-1 block w-full h-9 rounded-md border border-slate-300 bg-white px-2 text-sm">
+                  {!matchingTokens.length && <option value="">No matching orders</option>}
+                  {matchingTokens.map(t => <option key={t.token} value={t.order_id}>{t.order_id} - {sim.order_statuses?.[t.order_id] ?? t.status}</option>)}
+                </select>
+              </label>
+              {selectedCustomer && <Link href={`/customer/track/${selectedCustomer.token}`} target="_blank" rel="noopener noreferrer"
+                className="inline-flex h-9 items-center gap-1 rounded-md bg-teal-700 px-3 text-white font-medium hover:bg-teal-800">
+                Open tracking <ExternalLink className="h-3 w-3" />
+              </Link>}
             </div>
+            {!currentTokens.length && <p role="status" className="text-slate-500">Waiting for customer links for the active batch.</p>}
             {(sim?.customer_requests ?? []).length === 0 ? (
               <div className="text-slate-500 py-2">
-                No incoming customer portal requests yet. Open any customer link above to simulate confirmation, landmark, or slot change.
+                No incoming customer portal requests yet. Choose an order above to test confirmation, landmark, or slot change.
               </div>
             ) : (
               <div className="space-y-1.5 max-h-48 overflow-y-auto">

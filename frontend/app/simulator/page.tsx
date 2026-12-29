@@ -222,19 +222,22 @@ export default function CostSimulatorPage() {
                 : "Speed & detour factor scale Offline Haversine distances and travel durations."}
             </p>
           </div>
+          <details className="sm:col-span-2 lg:col-span-4 border-t border-slate-200 pt-3">
+            <summary className="cursor-pointer font-medium text-sm text-slate-700">Advanced routing and risk settings</summary>
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block font-medium text-slate-600 mb-1">Synthetic Failure Prevalence</label>
+            <label className="block font-medium text-slate-600 mb-1">Synthetic training failure rate</label>
             <select
               value={prevalenceTarget}
               onChange={(e) => setPrevalenceTarget(e.target.value)}
               className="w-full h-9 rounded-md border border-slate-300 bg-white px-2.5 text-sm"
             >
-              <option value="default">Default Seed-42 (~38.6%)</option>
-              <option value="0.1">10% Failure Prevalence</option>
-              <option value="0.15">15% Failure Prevalence</option>
-              <option value="0.2">20% Failure Prevalence</option>
-              <option value="0.3">30% Failure Prevalence</option>
-              <option value="0.4">40% Failure Prevalence</option>
+              <option value="default">Default training data (~38.6%)</option>
+              <option value="0.1">10% training failures</option>
+              <option value="0.15">15% training failures</option>
+              <option value="0.2">20% training failures</option>
+              <option value="0.3">30% training failures</option>
+              <option value="0.4">40% training failures</option>
             </select>
           </div>
           <div>
@@ -245,11 +248,11 @@ export default function CostSimulatorPage() {
               className="w-full h-9 rounded-md border border-slate-300 bg-white px-2.5 text-sm"
             >
               <option value="offline_haversine">Offline Haversine × Detour</option>
-              <option value="osrm">OSRM Road Network (with Offline Fallback)</option>
+              <option value="osrm">Road network (OSRM, with offline fallback)</option>
             </select>
           </div>
           {routingProvider === "osrm" && (
-            <div className="sm:col-span-2 lg:col-span-4">
+            <div className="sm:col-span-2">
               <label className="block font-medium text-slate-600 mb-1">OSRM Endpoint URL</label>
               <input
                 type="text"
@@ -259,6 +262,9 @@ export default function CostSimulatorPage() {
               />
             </div>
           )}
+              <p className="sm:col-span-2 text-xs text-slate-500">Changing the training failure rate recalibrates the synthetic risk model; it is not the predicted failure rate of the active orders. Road network routing uses static speeds, not live traffic.</p>
+            </div>
+          </details>
         </CardContent>
       </Card>
 

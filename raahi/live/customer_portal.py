@@ -88,7 +88,7 @@ def build_customer_portal_view(
 ) -> dict[str, Any] | None:
     """Strictly return ONLY the single customer's order tied to token (zero cross-order leakage)."""
     row = storage.load_customer_by_token(token)
-    if row is None:
+    if row is None or row["batch_id"] != sim_state.batch_id:
         return None
     oid = row["order_id"]
     rec = dict(row["record"])
@@ -143,7 +143,7 @@ def handle_customer_action(
 ) -> tuple[bool, dict[str, Any]]:
     """Process a customer portal action, persist token state, notify dispatcher, and update schedule/risk."""
     row = storage.load_customer_by_token(token)
-    if row is None:
+    if row is None or row["batch_id"] != sim_state.batch_id:
         return False, {"detail": "Invalid or expired customer tracking token."}
 
     oid = row["order_id"]

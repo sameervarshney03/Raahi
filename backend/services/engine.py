@@ -277,6 +277,7 @@ class RaahiService:
         fixture: str = "demo60",
         seed: int = 42,
         batch_id: str | None = None,
+        order_count: int = 60,
     ) -> str:
         with self._lock:
             if not DEFAULT_HISTORY_CSV.exists():
@@ -291,27 +292,27 @@ class RaahiService:
                 bname = "Stress Test Batch (85 Orders)"
                 src = "fixture_stress"
             else:
-                orders = generate_demo_orders(seed=seed)
-                bname = f"Bengaluru 60-Parcel Demo (Seed {seed})"
+                orders = generate_demo_orders(seed=seed, order_count=order_count)
+                bname = f"Bengaluru {order_count}-Parcel Demo (Seed {seed})"
                 src = f"demo_seed{seed}"
 
             bid = batch_id or f"BATCH_{uuid.uuid4().hex[:8].upper()}"
             settings = ScenarioSettings(
                 solver_seed=seed,
-                routing_provider="osrm" if os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1" and fixture == "demo60" and seed == 42 else "offline_haversine",
+                routing_provider="osrm" if os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1" and fixture == "demo60" and seed == 42 and order_count == 60 else "offline_haversine",
             )
-            self.storage.save_batch(bid, bname, orders, settings, source_label=src, set_active=True)
             bundled = (
                 _bundled_demo_plan_payloads()
                 if os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1"
                 and os.getenv("RAAHI_BUILD_ASSETS", "0") != "1"
-                and fixture == "demo60" and seed == 42
+                and fixture == "demo60" and seed == 42 and order_count == 60
                 else None
             )
             if bundled is not None:
                 plans = {key: deserialize_plan(value) for key, value in bundled.items()}
             else:
                 plans, _, _ = self._compute_all_plans(orders, settings, contact_count=0)
+            self.storage.save_batch(bid, bname, orders, settings, source_label=src, set_active=True)
             self.storage.save_plan_snapshot(
                 batch_id=bid,
                 trigger_reason=f"Loaded {bname}",
@@ -1142,6 +1143,11 @@ class RaahiService:
                 }
                 for o in state.orders
             ]
+
+    def customer_token_batch(self) -> dict[str, Any]:
+        with self._lock:
+            state = self.get_or_init_simulation()
+            return {"batch_id": state.batch_id, "tokens": self.list_customer_demo_tokens()}
 
     def get_customer_track_view(self, token: str) -> dict[str, Any] | None:
         with self._lock:

@@ -140,10 +140,10 @@ export const api = {
   walkingPreview: (payload: Record<string, unknown>) => fetchJson<WalkingPreview>("/api/v1/alternatives/walking", {method: "POST", body: JSON.stringify(payload)}),
   health: () => fetchJson<HealthResponse>("/api/v1/health"),
   scenarios: () => fetchJson<ScenariosResponse>("/api/v1/scenarios"),
-  loadDemo: (fixture: "demo60" | "three_parcel" | "stress" = "demo60", seed = 42) =>
+  loadDemo: (fixture: "demo60" | "three_parcel" | "stress" = "demo60", seed = 42, orderCount?: number) =>
     fetchJson<{ batch_id: string; order_count: number }>("/api/v1/demo/load", {
       method: "POST",
-      body: JSON.stringify({ fixture, seed }),
+      body: JSON.stringify({ fixture, seed, order_count: orderCount }),
     }),
   resetDemo: () => fetchJson<{ batch_id: string; order_count?: number }>("/api/v1/demo/reset", { method: "POST" }),
   uploadOrdersCsv: (file: File) => {
@@ -304,6 +304,7 @@ export const api = {
     ),
   customerTokens: () =>
     fetchJson<{
+      batch_id: string;
       tokens: Array<{ order_id: string; entrance_id: string; token: string; status: string }>;
     }>("/api/v1/customer/tokens"),
   customerTrack: (token: string, signal?: AbortSignal) =>
