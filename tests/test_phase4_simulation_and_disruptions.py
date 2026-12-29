@@ -235,6 +235,16 @@ def test_all_other_disruptions_infeasible_and_cancelled_ballast(tmp_path: Path) 
     assert inf_res["proposal"]["scenario_c"]["unassigned_orders"] >= 1
 
 
+def test_customer_confirmation_has_accurate_replan_label(tmp_path: Path) -> None:
+    with TestClient(create_app(db_path=tmp_path / "confirmed.sqlite3")) as client:
+        token = client.get("/api/v1/customer/tokens").json()["tokens"][0]["token"]
+        res = client.post(f"/api/v1/customer/track/{token}/action", json={"action": "confirm_availability"})
+        assert res.status_code == 200
+        state = client.get("/api/v1/sim/state").json()
+        assert "Customer Availability Confirmed" in str(state["pending_proposal"])
+        assert "Customer Unavailable" not in str(state["pending_proposal"])
+
+
 def test_api_customer_token_isolation_concurrency_and_demo_mode(tmp_path: Path) -> None:
     app = create_app(db_path=tmp_path / "api_p4.sqlite3")
     with TestClient(app) as client:

@@ -117,7 +117,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <div className="border-t border-slate-800/80 p-3 text-xs text-slate-400 space-y-1.5">
           <div className="flex items-center justify-between">
-            <span>Snapshot</span>
+            <span>Plan version</span>
             <span className="text-slate-200 font-medium">
               v{scenarios?.snapshot_version ?? 1}
             </span>
@@ -137,7 +137,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="text-[11px] text-slate-500 pt-1">
             {isCustomDataset
               ? "All metrics in INR & IST. Temporary session CSV."
-              : "All metrics in INR & IST. Synthetic seed-42 data."}
+              : "Demo orders | INR & IST."}
           </div>
         </div>
       </aside>

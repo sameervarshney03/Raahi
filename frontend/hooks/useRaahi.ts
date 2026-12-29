@@ -29,11 +29,12 @@ export function useScenarios() {
   return useQuery({ queryKey: ["scenarios"], queryFn: api.scenarios, retry: 1, enabled: ready });
 }
 
-export function usePlansCompare(baseline = "S1") {
+export function usePlansCompare(baseline = "S1", retainPrevious = false) {
   const ready = useApiReady();
   return useQuery({
     queryKey: ["plansCompare", baseline],
     queryFn: () => api.comparePlans(baseline),
+    placeholderData: retainPrevious ? previous => previous : undefined,
     retry: 1,
     enabled: ready,
   });

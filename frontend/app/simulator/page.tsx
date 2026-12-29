@@ -36,7 +36,7 @@ export default function CostSimulatorPage() {
   const [baseline, setBaseline] = useState("S1");
   const [ledgerPlan, setLedgerPlan] = useState("D");
   const { data: scenarios } = useScenarios();
-  const { data: compare } = usePlansCompare(baseline);
+  const { data: compare, isPlaceholderData, isFetching, isError } = usePlansCompare(baseline, true);
   const { data: breakdown } = useCostBreakdown(ledgerPlan);
   const invalidate = useInvalidateAllRaahi();
 
@@ -113,7 +113,7 @@ export default function CostSimulatorPage() {
         <div>
           <h1 className="text-xl font-semibold text-slate-900">Cost &amp; Savings Simulator</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Compare S1 (primary baseline), Plan A, S2, S3, B, C, and D under identical inputs, fleet, and rates.
+            Compare estimated delivery costs for seven routing methods using the same orders and rates.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -122,9 +122,9 @@ export default function CostSimulatorPage() {
             onChange={(e) => setBaseline(e.target.value)}
             className="h-9 rounded-md border border-slate-300 bg-white px-2.5 text-sm"
           >
-            <option value="S1">Primary Comparison: S1 vs D</option>
-            <option value="A">Spec Baseline: Plan A vs D</option>
-            <option value="C">Grouping Incremental: Plan C vs D</option>
+            <option value="S1">Standard route vs Raahi (S1 vs D)</option>
+            <option value="A">Nearest-stop route vs Raahi (A vs D)</option>
+            <option value="C">Grouped route vs Raahi (C vs D)</option>
           </select>
           <a href={api.exportUrl("ledger", ledgerPlan)} download>
             <Button size="sm" variant="outline">
@@ -140,7 +140,7 @@ export default function CostSimulatorPage() {
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="flex items-center gap-2">
             <Calculator className="h-4 w-4 text-teal-700" />
-            Configurable Operational Parameters &amp; Scenarios
+            Delivery costs and settings
           </CardTitle>
           <Button size="sm" variant="primary" onClick={handleRecalculate} disabled={busy}>
             {busy ? "Recalculating..." : "Recalculate All Plans"}
@@ -262,10 +262,11 @@ export default function CostSimulatorPage() {
         </CardContent>
       </Card>
 
+      {(isPlaceholderData || isFetching || isError) && <p role="status" className="text-xs text-slate-600">{isError ? "Could not refresh comparison. Please retry." : "Updating comparison. The last available results remain visible."}</p>}
       {/* Headline Savings KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <KpiCard
-          label={`Saving / Order (${baseline} → D)`}
+          label={`Saving per order (${compare?.primary_baseline ?? baseline} vs D)`}
           value={sav?.suppressed ? "Suppressed" : formatInr(sav?.estimated_saving_per_order_rs)}
           sub={sav?.suppressed ? sav.suppression_reason : "1-retry completion scenario"}
           tone={
@@ -317,7 +318,7 @@ export default function CostSimulatorPage() {
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
         <Card className="xl:col-span-7">
           <CardHeader>
-            <CardTitle>All Plans Comparison (S1, A, S2, S3, B, C, D)</CardTitle>
+            <CardTitle>Compare all routing methods</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
             <div className="overflow-x-auto">
@@ -325,12 +326,12 @@ export default function CostSimulatorPage() {
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                   <tr>
                     <th className="px-3 py-2 text-left">Plan</th>
-                    <th className="px-3 py-2 text-right">Dist</th>
-                    <th className="px-3 py-2 text-right">Paid Min</th>
-                    <th className="px-3 py-2 text-right">Exp Fail</th>
+                    <th className="px-3 py-2 text-right">Distance</th>
+                    <th className="px-3 py-2 text-right">Paid minutes</th>
+                    <th className="px-3 py-2 text-right">Est. failures</th>
                     <th className="px-3 py-2 text-right">Travel</th>
                     <th className="px-3 py-2 text-right">Labour</th>
-                    <th className="px-3 py-2 text-right">Retry</th>
+                    <th className="px-3 py-2 text-right">Est. retry</th>
                     <th className="px-3 py-2 text-right">Total (₹)</th>
                   </tr>
                 </thead>
@@ -391,7 +392,7 @@ export default function CostSimulatorPage() {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
-            <CardTitle>Per-Order Cost Ledger (Reconciled)</CardTitle>
+            <CardTitle>Estimated cost per order</CardTitle>
             <p className="text-xs text-slate-500 mt-0.5">
               Ledger sum: <b>{formatInr(breakdown?.reconciliation.sum_total_rs)}</b> (Travel{" "}
               {formatInr(breakdown?.reconciliation.sum_travel_rs)} + Labour{" "}

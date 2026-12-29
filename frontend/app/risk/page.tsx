@@ -112,11 +112,9 @@ export default function FailurePredictionPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">First-Attempt Failure Prediction</h1>
+          <h1 className="text-xl font-semibold text-slate-900">Delivery failure prevention</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Model: <code className="font-mono">{risk?.model_version ?? "loading"}</code> · Review
-            threshold: {Math.round((risk?.review_threshold ?? 0.4) * 100)}% · Descriptive logistic
-            associations (orders are never auto-cancelled).
+            High risk starts at {Math.round((risk?.review_threshold ?? 0.4) * 100)}%. The review list also shows useful lower-risk alternatives. Orders are never automatically cancelled.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -144,7 +142,7 @@ export default function FailurePredictionPage() {
         {/* Risk Distribution Chart */}
         <Card className="xl:col-span-5">
           <CardHeader>
-            <CardTitle>Risk Probability Distribution (Plan D ETAs)</CardTitle>
+            <CardTitle>Estimated delivery failure risk</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="h-[250px] w-full">
@@ -164,7 +162,7 @@ export default function FailurePredictionPage() {
         {/* Simulated Confirmation + Snapshot Undo */}
         <Card className="xl:col-span-7">
           <CardHeader>
-            <CardTitle>Simulated Customer Confirmation &amp; Snapshot Undo</CardTitle>
+            <CardTitle>Confirm delivery time before dispatch</CardTitle>
           </CardHeader>
           <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <form ref={form} onSubmit={handleConfirm} className="space-y-3">
@@ -186,7 +184,8 @@ export default function FailurePredictionPage() {
                 <strong>{parcel.confirmed ? "Previously confirmed" : ready ? "Check availability before replanning" : "Manual confirmation"}</strong>
                 <p>Promised {promised} IST. {candidate?.fit_reason}</p>
                 {ready && <p>Suggested {suggested} IST. Estimated failure risk drops by {((candidate.current_prob - candidate.suggested_prob) * 100).toFixed(1)} percentage points.</p>}
-                {!ready && <p>Enter the time agreed with the customer. No alternative has been preselected.</p>}
+                {!ready && !parcel.confirmed && <p>Enter the time agreed with the customer. No alternative has been preselected.</p>}
+                <details><summary className="cursor-pointer text-teal-800">Risk by delivery time</summary><div className="mt-2 grid grid-cols-3 gap-1">{Object.entries(parcel.slot_probs).map(([slot, prob]) => <div key={slot} className="rounded bg-white p-2"><span className="capitalize">{slot}</span><strong className="block">{(prob * 100).toFixed(1)}%</strong></div>)}</div></details>
                 {parcel.payment.toLowerCase() === "cod" && <p>Confirm that payment will be ready on arrival.</p>}
               </div>}
               <div className="grid grid-cols-2 gap-2">
@@ -217,15 +216,15 @@ export default function FailurePredictionPage() {
               </div>
               {(confStart || confEnd) && errorText && <p role="alert" className="text-xs text-red-700">{errorText}</p>}
               <Button type="submit" variant="primary" size="md" disabled={busy || !activeOid || !!errorText} className="w-full">
-                {busy ? "Replanning..." : "Confirm Availability & Replan All Stops"}
+                {busy ? "Replanning..." : "Confirm time & update delivery plan"}
               </Button>
               <p className="text-[11px] text-slate-500">
-                Requires non-empty intersection with the promised window; simulated contact cost is charged once per confirmed order.
+                Use a time within the promised delivery window. Contact cost is counted once per confirmed order.
               </p>
             </form>
 
             <div className="space-y-2">
-              <div className="text-xs font-medium text-slate-700">Saved Snapshots (Restore / Undo)</div>
+              <div className="text-xs font-medium text-slate-700">Saved plans (undo changes)</div>
               <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
                 {(snapshots?.snapshots ?? []).map((s) => (
                   <div
@@ -278,12 +277,12 @@ export default function FailurePredictionPage() {
                 <tr>
                   <th className="px-3 py-2 text-left">Order</th>
                   <th className="px-3 py-2 text-left">ETA (Slot)</th>
-                  <th className="px-3 py-2 text-right">Current P(fail)</th>
+                  <th className="px-3 py-2 text-right">Current risk</th>
                   <th className="px-3 py-2 text-left">Suggested Action</th>
-                  <th className="px-3 py-2 text-right">Alt P(fail)</th>
-                  <th className="px-3 py-2 text-right">Avoidable Retry</th>
-                  <th className="px-3 py-2 text-left">Feature Explanations</th>
-                  <th className="px-3 py-2 text-left">Fit / Action</th>
+                  <th className="px-3 py-2 text-right">Alternative risk</th>
+                  <th className="px-3 py-2 text-right">Est. retry savings</th>
+                  <th className="px-3 py-2 text-left">Why this risk?</th>
+                  <th className="px-3 py-2 text-left">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -300,10 +299,10 @@ export default function FailurePredictionPage() {
                       {(q.current_prob * 100).toFixed(1)}%
                     </td>
                     <td className="px-3 py-2">
-                      {q.suggested_slot ? (
+                      {q.confirmed ? <span className="font-medium text-teal-700">Keep confirmed delivery time</span> : q.suggested_slot ? (
                         <div className="min-w-40">
                           <span className="font-medium">
-                            {q.confirmed ? "Keep confirmed time" : q.fit_status === "fits_route"
+                            {q.fit_status === "fits_route"
                               ? "Offer " + q.suggested_slot + " (" + q.suggested_window_ist + ")" : "Keep current route"}
                           </span>
                           {!!q.alternatives?.length && <details className="mt-1">
@@ -346,58 +345,6 @@ export default function FailurePredictionPage() {
         </CardContent>
       </Card>
 
-      {/* All Parcel Probabilities & Alternative Slot Probabilities */}
-      <Card>
-        <CardHeader>
-          <CardTitle>All Parcel Slot Risk Scores (Morning / Afternoon / Evening)</CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
-          <div className="overflow-x-auto max-h-96">
-            <table className="w-full text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
-                <tr>
-                  <th className="px-3 py-2 text-left">Order</th>
-                  <th className="px-3 py-2 text-left">Payment / Type</th>
-                  <th className="px-3 py-2 text-left">ETA (Slot)</th>
-                  <th className="px-3 py-2 text-right">Current P(fail)</th>
-                  <th className="px-3 py-2 text-right">Morning</th>
-                  <th className="px-3 py-2 text-right">Afternoon</th>
-                  <th className="px-3 py-2 text-right">Evening</th>
-                  <th className="px-3 py-2 text-left">Top Factors</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {(risk?.parcel_scores ?? []).map((p) => (
-                  <tr key={p.order_id} className="hover:bg-slate-50">
-                    <td className="px-3 py-1.5 font-medium">{p.order_id}</td>
-                    <td className="px-3 py-1.5 text-slate-600">
-                      {p.payment} · {p.address_type}
-                    </td>
-                    <td className="px-3 py-1.5">
-                      {p.eta_ist} ({p.slot})
-                    </td>
-                    <td className="px-3 py-1.5 text-right font-semibold tabular-nums">
-                      <Badge variant={p.high_risk ? "amber" : "neutral"}>
-                        {(p.failure_prob * 100).toFixed(1)}%
-                      </Badge>
-                    </td>
-                    <td className="px-3 py-1.5 text-right tabular-nums">
-                      {((p.slot_probs.morning ?? 0) * 100).toFixed(1)}%
-                    </td>
-                    <td className="px-3 py-1.5 text-right tabular-nums">
-                      {((p.slot_probs.afternoon ?? 0) * 100).toFixed(1)}%
-                    </td>
-                    <td className="px-3 py-1.5 text-right tabular-nums">
-                      {((p.slot_probs.evening ?? 0) * 100).toFixed(1)}%
-                    </td>
-                    <td className="px-3 py-1.5 text-slate-600">{p.top_factors.join("; ")}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </CardContent>
-      </Card>
     </div>
   );
 }

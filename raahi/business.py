@@ -85,7 +85,7 @@ def compute_business_roi(
         base_cost_per_ord = current_s1_cost_rs / max(1, current_order_count)
         raw_saving_per_ord = (current_s1_cost_rs - current_d_cost_rs) / max(1, current_order_count)
         base_fail_pct = current_s1_fail_pct
-        base_retry = req.retry_cost_rs if req.retry_cost_rs is not None else current_retry_cost_rs
+        base_retry = current_retry_cost_rs
         if is_custom_upload:
             src_label = (
                 f"Current Active Session Uploaded CSV (S1 vs Plan D under {current_payment_model} billing, n={current_order_count}; unverified upload)"
@@ -133,11 +133,6 @@ def compute_business_roi(
             else "User-Supplied Custom Assumptions"
         )
         is_synthetic = uses_scenario_defaults and not is_custom_upload
-
-    if req.current_cost_per_delivery_rs is not None and req.source_mode != "custom":
-        base_cost_per_ord = req.current_cost_per_delivery_rs
-    if req.current_failure_rate_pct is not None and req.source_mode != "custom":
-        base_fail_pct = req.current_failure_rate_pct
 
     def _eval_case(case_adoption_pct: float, case_realization: float) -> dict[str, Any]:
         eff_sav_per_ord = raw_saving_per_ord * case_realization * (case_adoption_pct / 100.0)

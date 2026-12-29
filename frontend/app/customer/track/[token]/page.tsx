@@ -189,7 +189,7 @@ export default function CustomerTrackPage({
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
                 <div>
                   <div className="font-semibold text-slate-800">Confirm I Will Be Available</div>
-                  <div className="text-slate-500">Locks your availability for today&apos;s expected ETA window.</div>
+                  <div className="text-slate-500">Confirms your current delivery availability window.</div>
                 </div>
                 <Button
                   size="sm"

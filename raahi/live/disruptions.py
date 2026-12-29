@@ -292,8 +292,17 @@ def _apply_disruption(
             "slot_probabilities": slot_scores,
         }
         affected = oid
-        title = f"Customer Unavailable: {oid}"
-        summary = f"Customer {oid} requested availability shift to {seconds_to_ist(ns)}–{seconds_to_ist(ne)} IST."
+        window = f"{seconds_to_ist(ns)}-{seconds_to_ist(ne)} IST"
+        action = params.get("customer_action")
+        if action == "confirm_availability":
+            title = f"Customer Availability Confirmed: {oid}"
+            summary = f"Customer {oid} confirmed availability for {window}."
+        elif action == "request_slot":
+            title = f"Customer Slot Change: {oid}"
+            summary = f"Customer {oid} requested a new delivery window of {window}."
+        else:
+            title = f"Customer Unavailable: {oid}"
+            summary = f"Customer {oid} requested availability shift to {window}."
 
     elif event_type == "traffic_congestion":
         area = str(params.get("area", "HSR")).strip()

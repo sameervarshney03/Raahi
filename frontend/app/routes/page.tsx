@@ -90,7 +90,7 @@ export default function RoutePlannerPage() {
         <div>
           <h1 className="text-xl font-semibold text-slate-900">Route Planner</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Interactive route geometry, stop sequence, ETA windows, load capacity, and baseline comparison.
+            Review delivery routes, arrival times, rider loads and estimated costs.
           </p>
         </div>
 
@@ -102,11 +102,11 @@ export default function RoutePlannerPage() {
             disabled={activeJob?.status === "running" || activeJob?.status === "queued"}
           >
             <Play className="h-3.5 w-3.5" />
-            Optimise (Async Job)
+            Optimise routes
           </Button>
           <Button size="sm" variant="outline" onClick={handleReplanSync} disabled={replanning}>
             <RefreshCw className={`h-3.5 w-3.5 ${replanning ? "animate-spin" : ""}`} />
-            Quick Replan
+            Refresh existing plan
           </Button>
           <a href={api.exportUrl("manifest", planKey)} download>
             <Button size="sm" variant="outline">Export Manifest CSV</Button>
@@ -138,15 +138,15 @@ export default function RoutePlannerPage() {
       {/* Offline / OSRM Indicator & Baseline Comparison Strip */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <Card className="p-3">
-          <div className="text-xs text-slate-500">Active Routing Provider</div>
+          <div className="text-xs text-slate-500">Distance calculation</div>
           <div className="mt-1 flex items-center gap-2">
             {geometry?.routing_mode === "osrm_live" ? (
               <Badge variant="teal">
-                <CheckCircle2 className="h-3 w-3" /> OSRM Road Network (Live)
+                <CheckCircle2 className="h-3 w-3" /> Road network (OSRM)
               </Badge>
             ) : geometry?.routing_mode === "osrm_cached" ? (
               <Badge variant="teal">
-                <CheckCircle2 className="h-3 w-3" /> OSRM Road Network (Cached)
+                <CheckCircle2 className="h-3 w-3" /> Saved road distances (OSRM)
               </Badge>
             ) : (
               <Badge variant="amber">
@@ -162,7 +162,7 @@ export default function RoutePlannerPage() {
           </div>
           {geometry?.routing_mode?.startsWith("osrm_") && (
             <div className="mt-0.5 text-[10px] text-slate-500">
-              OSRM uses static OpenStreetMap speeds (traffic presets apply only to offline fallback).
+              Road estimates use typical road speeds, not real-time traffic. Traffic presets apply only to offline estimates.
             </div>
           )}
         </Card>
@@ -182,7 +182,7 @@ export default function RoutePlannerPage() {
         </Card>
 
         <Card className="p-3">
-          <div className="text-xs text-slate-500">Coverage &amp; Feasibility ({planKey})</div>
+          <div className="text-xs text-slate-500">Delivery coverage ({planKey})</div>
           <div className="mt-1 text-sm font-semibold text-slate-900">
             {currentRow?.assigned_count ?? 0} / {currentRow?.original_count ?? 0} parcels ·{" "}
             {currentRow?.visits ?? 0} visits
@@ -325,7 +325,7 @@ export default function RoutePlannerPage() {
 
         <Card className="xl:col-span-5 flex flex-col max-h-[565px]">
           <CardHeader>
-            <CardTitle>Stop Sequence &amp; Load Sidebar</CardTitle>
+            <CardTitle>Delivery stops and rider loads</CardTitle>
           </CardHeader>
           <CardContent className="overflow-y-auto space-y-3 p-3">
             {(assignments?.riders ?? []).map((rider) => (

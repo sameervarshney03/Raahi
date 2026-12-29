@@ -1018,9 +1018,9 @@ def build_review_queue(
                     if saving > 0.01:
                         options.append((saving, alt_slot, alt_prob, eff_lo, eff_hi))
 
-                if not options:
+                if order.has_confirmation or not options:
                     # Still include high-risk orders above threshold so dispatcher sees why no better slot exists
-                    if cur_prob >= settings.review_threshold:
+                    if order.has_confirmation or cur_prob >= settings.review_threshold:
                         items.append(
                             ReviewQueueItem(
                                 order_id=oid,
@@ -1036,7 +1036,9 @@ def build_review_queue(
                                 avoidable_retry_rs=0.0,
                                 estimated_route_delta_rs=None,
                                 fit_status="no_better_slot",
-                                fit_reason="No other slot inside the promised window has lower predicted failure risk.",
+                                fit_reason=("Customer confirmed this delivery window."
+                                            if order.has_confirmation else
+                                            "No other slot inside the promised window has lower predicted failure risk."),
                                 top_factors=pr.top_factors,
                                 confirmed=order.has_confirmation,
                             )

@@ -180,6 +180,13 @@ def test_api_phase5_roi_geo_templates_and_upload_data_quality(tmp_path: Path) ->
         # 3. Business ROI endpoints
         roi_def = client.get("/api/v1/business/roi")
         assert roi_def.status_code == 200 and roi_def.json()["is_synthetic_projection"]
+        conflicting = client.post("/api/v1/business/roi", json={
+            "source_mode": "current_scenario", "payment_model": "fixed_shift",
+            "retry_cost_rs": 999, "current_cost_per_delivery_rs": 999,
+            "current_failure_rate_pct": 99, "custom_saving_per_order_rs": 999,
+        }).json()
+        assert conflicting["selected"] == roi_def.json()["selected"]
+        assert conflicting["assumptions"] == roi_def.json()["assumptions"]
         roi_post = client.post(
             "/api/v1/business/roi",
             json={

@@ -25,10 +25,10 @@ export default function ConsolidationPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">
-            Shared-Entrance Order Consolidation
+            Grouped deliveries
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Compatible parcels at verified entrances (`3 min entry + 2 min × parcels`), preserving individual handover records.
+            Group orders at the same supplied entrance when their delivery times and rider capacity allow. Each parcel is still recorded individually.
           </p>
         </div>
         <select
@@ -70,7 +70,7 @@ export default function ConsolidationPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Visit Groups (Click to Expand Parcel Records)</CardTitle>
+          <CardTitle>Delivery stops (expand to view orders)</CardTitle>
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
@@ -176,9 +176,10 @@ export default function ConsolidationPage() {
         </CardContent>
       </Card>
 
+      {(data?.rejected_merges.length ?? 0) > 0 && (
       <Card>
         <CardHeader>
-          <CardTitle>Rejected Same-Entrance Merges</CardTitle>
+          <CardTitle>Orders that could not be grouped</CardTitle>
         </CardHeader>
         <CardContent className="p-0">
           {(data?.rejected_merges.length ?? 0) === 0 ? (
@@ -213,6 +214,7 @@ export default function ConsolidationPage() {
           )}
         </CardContent>
       </Card>
+      )}
     </div>
   );
 }
