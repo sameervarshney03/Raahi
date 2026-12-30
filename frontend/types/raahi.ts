@@ -244,6 +244,8 @@ export interface RiderAssignment {
 
 export interface RiderAssignmentsResponse {
   batch_id: string;
+  snapshot_id: string;
+  stale_plans: boolean;
   plan_name: string;
   plan_label: string;
   is_complete: boolean;

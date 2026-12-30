@@ -47,9 +47,10 @@ export default function RiderViewPage() {
   const handleRecord = async (
     orderId: string,
     riderId: string,
-    status: "delivered" | "failed"
+    status: "delivered" | "failed",
+    expectedAttempts: number
   ) => {
-    if (busyOid) return;
+    if (busyOid || !assignments || assignments.stale_plans) return;
     if (realGpsBatch) {
       setFeedback({ type: "err", text: "Use the authenticated real GPS rider view for this batch." });
       return;
@@ -57,16 +58,21 @@ export default function RiderViewPage() {
     setBusyOid(orderId);
     setFeedback(null);
     try {
-      const reason = status === "failed" ? selectedReason[orderId] || FAILURE_REASONS[0] : "";
+      const reason = status === "failed" ? selectedReason[orderId] || "" : "";
       const res = await api.recordRiderOutcome({
+        batch_id: assignments.batch_id,
+        snapshot_id: assignments.snapshot_id,
+        expected_attempts: expectedAttempts,
         order_id: orderId,
         rider_id: riderId,
         status,
         failure_reason: reason,
       });
       setFeedback({ type: "ok", text: res.message });
+      setSelectedReason(prev => ({...prev, [orderId]: ""}));
       await invalidate();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) await invalidate();
       setFeedback({
         type: "err",
         text: err instanceof ApiError ? err.message : "Could not record handover outcome.",
@@ -119,6 +125,7 @@ export default function RiderViewPage() {
           ))}
         </select>
       </div>
+      {assignments?.stale_plans && <p role="status" className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">The delivery plan needs refreshing. Wait for the dispatcher to optimise routes before recording outcomes.</p>}
       {realGpsBatch && <p className="rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
         This legacy manifest is read-only for a real GPS batch. Use the authenticated rider view to report outcomes.
       </p>}
@@ -287,9 +294,9 @@ export default function RiderViewPage() {
                         <Button
                           size="sm"
                           variant="primary"
-                          disabled={realGpsBatch || busyOid !== null}
+                          disabled={realGpsBatch || assignments?.stale_plans || busyOid !== null}
                           onClick={() =>
-                            handleRecord(parcel.order_id, activeRider.rider_id, "delivered")
+                            handleRecord(parcel.order_id, activeRider.rider_id, "delivered", parcel.attempts.length)
                           }
                           className="min-h-11 text-sm w-full sm:col-span-2"
                         >
@@ -297,7 +304,7 @@ export default function RiderViewPage() {
                           {isRetry ? "Mark Retry Delivered" : "Mark Delivered"}
                         </Button>
                         <select
-                          value={selectedReason[parcel.order_id] || FAILURE_REASONS[0]}
+                          value={selectedReason[parcel.order_id] || ""}
                           onChange={(e) =>
                             setSelectedReason((prev) => ({
                               ...prev,
@@ -307,6 +314,7 @@ export default function RiderViewPage() {
                           aria-label={`Failure reason for ${parcel.order_id}`}
                           className="min-h-11 rounded-md border border-slate-300 bg-white px-2 text-sm w-full"
                         >
+                          <option value="" disabled>Select failure reason</option>
                           {FAILURE_REASONS.map((r) => (
                             <option key={r} value={r}>
                               {r}
@@ -317,9 +325,9 @@ export default function RiderViewPage() {
                           size="sm"
                           variant="danger"
                           className="min-h-11 text-sm w-full"
-                          disabled={realGpsBatch || busyOid !== null}
+                          disabled={realGpsBatch || assignments?.stale_plans || busyOid !== null || !selectedReason[parcel.order_id]}
                           onClick={() =>
-                            handleRecord(parcel.order_id, activeRider.rider_id, "failed")
+                            handleRecord(parcel.order_id, activeRider.rider_id, "failed", parcel.attempts.length)
                           }
                         >
                           <XCircle className="h-3.5 w-3.5" />

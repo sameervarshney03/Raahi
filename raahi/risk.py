@@ -422,7 +422,7 @@ def train_risk_model(
             error_message=f"Need at least 3 distinct dates for train/val/test chronological split; found {len(unique_dates)}.",
         )
 
-    if len(unique_dates) >= 90:
+    if len(unique_dates) == 90:
         train_dates = unique_dates[:60]
         val_dates = unique_dates[60:75]
         test_dates = unique_dates[75:90]
@@ -497,9 +497,9 @@ def train_risk_model(
     p_test = np.clip(pipeline.predict_proba(X_test)[:, 1], 0.0, 1.0) if len(X_test) else np.array([])
 
     evals = {
-        "train": _evaluate_split("Train (earliest 60d)", train_dates, y_train, p_train, train_prior_rate, review_threshold),
-        "val": _evaluate_split("Validation (next 15d)", val_dates, y_val, p_val, train_prior_rate, review_threshold),
-        "test": _evaluate_split("Test (final 15d untouched)", test_dates, y_test, p_test, train_prior_rate, review_threshold),
+        "train": _evaluate_split(f"Train (earliest {len(train_dates)}d)", train_dates, y_train, p_train, train_prior_rate, review_threshold),
+        "val": _evaluate_split(f"Validation (next {len(val_dates)}d)", val_dates, y_val, p_val, train_prior_rate, review_threshold),
+        "test": _evaluate_split(f"Test (final {len(test_dates)}d untouched)", test_dates, y_test, p_test, train_prior_rate, review_threshold),
     }
 
     feat_names = list(pipeline.named_steps["preprocessor"].get_feature_names_out())

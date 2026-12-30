@@ -107,10 +107,13 @@ class GpsTracker:
             previous = self._points.get(rider_id)
             if previous and previous["sharing"] and now - previous["received_mono"] < 5:
                 raise HTTPException(status_code=429, detail="Wait at least 5 seconds between location updates.")
+            if previous and captured_at <= datetime.fromisoformat(previous["captured_at"]):
+                raise HTTPException(status_code=409, detail="Location is older than the last accepted point.")
+            capture_age = max(0.0, (datetime.now(timezone.utc) - captured_at.astimezone(timezone.utc)).total_seconds())
             point = {
                 "rider_id": rider_id, "batch_id": batch_id, "snapshot_id": snapshot_id,
                 "lat": lat, "lon": lon, "accuracy_m": accuracy_m,
-                "captured_at": captured_at.isoformat(), "received_mono": now,
+                "captured_at": captured_at.isoformat(), "received_mono": now, "capture_age": capture_age,
                 "sharing": True,
             }
             self._points[rider_id] = point
@@ -155,7 +158,7 @@ class GpsTracker:
 
     @staticmethod
     def _public_point(point: dict[str, Any], now: float) -> dict[str, Any]:
-        age = max(0, int(now - point["received_mono"]))
+        age = max(0, int(now - point["received_mono"] + point["capture_age"]))
         status = ("offline" if not point["sharing"] or age >= _OFFLINE_SECONDS
                   else "stale" if age >= _STALE_SECONDS else "live")
         return {key: point[key] for key in (

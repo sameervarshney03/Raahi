@@ -429,6 +429,7 @@ class RaahiStorage:
         rider_id: str,
         status: str,
         failure_reason: str = "",
+        expected_attempts: int | None = None,
     ) -> tuple[bool, str]:
         """Record attempt 1 or 1 later retry (attempt 2) idempotently.
 
@@ -450,6 +451,9 @@ class RaahiStorage:
                 """,
                 (batch_id, order_id),
             ).fetchall()
+
+            if expected_attempts is not None and len(existing) != expected_attempts:
+                return False, "Outcome already changed. Refresh before attempting another delivery."
 
             if len(existing) == 0:
                 next_attempt = 1

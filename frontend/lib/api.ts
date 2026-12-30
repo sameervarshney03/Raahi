@@ -231,6 +231,9 @@ export const api = {
   costBreakdown: (plan = "D") => fetchJson<CostBreakdownResponse>(`/api/v1/costs/breakdown?plan=${plan}`),
   riderOutcomes: () => fetchJson<RiderOutcomesResponse>("/api/v1/rider/outcomes"),
   recordRiderOutcome: (payload: {
+    batch_id: string;
+    snapshot_id: string;
+    expected_attempts: number;
     order_id: string;
     rider_id: string;
     status: "delivered" | "failed";
