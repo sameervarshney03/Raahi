@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import {
   useConsolidation,
-  useInvalidateAllRaahi,
+  useRefreshBatchRaahi,
   usePlansCompare,
   useRiderAssignments,
   useRiskPredictions,
@@ -49,13 +49,13 @@ import {
 
 export default function OverviewPage() {
   const { data: scenarios } = useScenarios();
-  const { data: compare } = usePlansCompare("S1");
+  const { data: compare, isError: compareError } = usePlansCompare("S1");
   const { data: risk } = useRiskPredictions("D");
   const { data: consolidation } = useConsolidation("D");
   const { data: geometry } = useRouteGeometry("D");
   const { data: assignments } = useRiderAssignments("D", "all");
   const { data: snapshots } = useSnapshots();
-  const invalidate = useInvalidateAllRaahi();
+  const refreshBatch = useRefreshBatchRaahi();
   const [busy, setBusy] = React.useState(false);
   const [showDemoSettings, setShowDemoSettings] = React.useState(false);
   const [seed, setSeed] = React.useState("42");
@@ -97,7 +97,7 @@ export default function OverviewPage() {
       } else {
         await api.loadDemo("demo60", Number(seed), Number(orderCount));
       }
-      await invalidate();
+      await refreshBatch();
       setLoadMessage({ error: false, text: "Demo loaded. Open the route planner to review the new plan." });
     } catch (err) {
       setLoadMessage({ error: true, text: err instanceof Error ? err.message : "Could not load demo. Please retry." });
@@ -158,6 +158,8 @@ export default function OverviewPage() {
       </Card>}
       {loadMessage && <p role={loadMessage.error ? "alert" : "status"} className={loadMessage.error ? "text-sm text-red-700" : "text-sm text-teal-700"}>{loadMessage.text}</p>}
       {busy && <p role="status" className="text-sm text-slate-600">Preparing the new batch and route plans. Please wait.</p>}
+
+      {!compare && <p role="status" className="text-sm text-slate-600">{compareError ? "Unable to load the current route plan. Retry from Route Planner." : "Loading the current batch and route plan..."}</p>}
 
       {compare && planD && <section aria-label="Dispatch priorities" className="rounded-lg border bg-white p-4">
         <h2 className="text-sm font-semibold">Dispatch priorities · Plan D · v{compare.snapshot_version}</h2>

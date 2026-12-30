@@ -296,11 +296,22 @@ def test_api_customer_token_isolation_concurrency_and_demo_mode(tmp_path: Path) 
             for f in futs:
                 assert f.result().status_code == 200
 
+        # Guided consolidation describes the actual plan rather than fixed demo numbers.
+        consolidation = client.get("/api/v1/consolidation?plan=D").json()
+        d4 = client.post("/api/v1/demo-mode/step", json={"step": 4})
+        assert d4.status_code == 200
+        assert f"{consolidation['assigned_parcel_count']} assigned parcels" in d4.json()["note"]
+        assert f"{consolidation['resulting_visits']} delivery stops" in d4.json()["note"]
+        assert f"{consolidation['total_entry_saved_min']} min" in d4.json()["note"]
+
         # Hackathon Demo Mode sequence (steps 6 -> 8 -> 9 -> 10)
         d6 = client.post("/api/v1/demo-mode/step", json={"step": 6})
         assert d6.status_code == 200
         d8 = client.post("/api/v1/demo-mode/step", json={"step": 8})
         assert d8.status_code == 200 and d8.json()["simulation"]["pending_proposal"] is not None
+        broken = next(r for r in d8.json()["simulation"]["riders"] if not r["available"])
+        assert f"Rider {broken['rider_id']} broke down" in d8.json()["note"]
+        assert "(R2)" not in d8.json()["demo_mode"]["steps"][7]["title"]
         held_time = d8.json()["simulation"]["sim_time_s"]
         for action in ("tick", "next_event", "resume"):
             blocked = client.post("/api/v1/sim/control", json={"action": action})

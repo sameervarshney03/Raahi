@@ -528,7 +528,7 @@ def build_upload_data_quality_report(orders: list[Order], filename: str) -> dict
 
     return {
         "filename": filename,
-        "data_origin": "User-Uploaded CSV (Real-World / External Intake — Not Synthetic Seed-42)",
+        "data_origin": "User-Uploaded CSV (Unverified source)",
         "planning_date": orders[0].date,
         "row_count": n,
         "unique_entrances": unique_ent,
