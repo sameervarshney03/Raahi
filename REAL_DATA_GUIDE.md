@@ -53,7 +53,7 @@ Used by `train_risk_model()` (`raahi/risk.py`) for first-attempt failure risk mo
 
 | Field | Required | Type / Rule |
 |---|---|---|
-| `date` | Yes | `YYYY-MM-DD` attempt date (or `attempt_timestamp` prefix). Enables strict **chronological whole-date splits**: earliest `60%` train, next `15%` validation, final `15%` untouched test — preventing future outcome leakage. |
+| `date` | Yes | `YYYY-MM-DD` attempt date (or `attempt_timestamp` prefix). Enables strict **chronological whole-date splits**: earliest ~67% train, next ~16% validation, final ~17% untouched test (60/15/15 dates in the 90-day fixture) — preventing future outcome leakage. |
 | `proposed_slot` | Yes | `morning` (`<12:00`), `afternoon` (`12:00–15:59`), or `evening` (`>=16:00`). |
 | `weekday` | Yes | English weekday string (`Monday`..`Sunday`). |
 | `address_type`, `payment`, `preferred_slot` | Yes | Categorical strings; missing values are handled via explicit `unknown` / `SimpleImputer(strategy="most_frequent")` fit **only** on the training split. |
@@ -79,3 +79,14 @@ Persisted transactional handover log (`delivery_attempts` SQLite table). Records
 - **Zero PII Policy:** Do not include customer names, phone numbers, email addresses, Aadhaar/ID numbers, or verbatim street flat strings in `order_id` or `entrance_id`; hash or map IDs via an external lookup before CSV export. The importer rejects obvious email addresses and contiguous Indian mobile numbers in these two ID fields, but this limited check cannot establish that a dataset is anonymized. Review and de-identify it before upload.
 - **Validation messages:** Row-specific errors identify a column and remedy without echoing invalid cell contents, which may accidentally contain private data. Uploaded CSV bytes still reach the configured backend and must be anonymized before transfer.
 - **Spreadsheet Formula Injection Protection:** All Raahi CSV exports escape cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r`.
+
+## Local historical model evaluation (Priority 3)
+
+No upload or model activation is necessary. Keep authorized anonymized files outside the repository. Use exactly the 11 fields in `data/templates/historical_attempts_template.csv` (all headers required). Strict validation rejects unknown categories other than the documented blank/unknown preference, invalid date/weekday pairs, missing completed labels, labels on excluded outcomes, extra columns/identifiers, invalid prior counts and files exceeding 8 MiB or 50,000 records. Earlier histories must have been calculated before each attempted delivery. For 90 observed dates the model retains the original 60/15/15-day chronological split; other histories use approximately 67/16/17 percent including all eligible dates. No real operational data has been supplied or evaluated yet.
+
+```powershell
+python scripts/evaluate_history.py --synthetic-demo --provenance synthetic
+python scripts/evaluate_history.py C:\private\historical_attempts.csv --provenance anonymized_operational
+```
+
+Results are aggregate JSON with chronological held-out metrics, baseline comparisons, excluded record counts and data quality warnings. Provenance is self-declared; the tool does not attest that data is real or representative. The existing synthetic model remains active. Real-data adoption requires independent provenance, leakage review, held-out calibration, pilot evaluation and a separate model promotion decision.

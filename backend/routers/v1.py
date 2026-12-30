@@ -663,6 +663,8 @@ def get_rider_assignments(
 
     return {
         "batch_id": ctx["batch_id"],
+        "snapshot_id": ctx["snapshot_id"],
+        "stale_plans": ctx["stale_plans"],
         "plan_name": chosen.plan_name,
         "plan_label": chosen.label,
         "is_complete": chosen.is_complete,
@@ -1027,23 +1029,32 @@ def record_rider_outcome(
     req: RiderOutcomeRequest,
     svc: RaahiService = Depends(get_service),
 ) -> dict[str, Any]:
-    ctx = svc.get_active_context()
-    if gps_available() and ctx["meta"].get("source_label") == "csv_upload":
-        raise HTTPException(status_code=403, detail="Use authenticated rider outcome reporting for this batch.")
-    ok, msg = svc.storage.record_delivery_attempt(
-        ctx["batch_id"], req.order_id, req.rider_id, req.status, req.failure_reason
-    )
-    if not ok:
-        raise HTTPException(status_code=400, detail=msg)
-    attempts = svc.storage.list_delivery_attempts(ctx["batch_id"])
-    actuals = compute_actual_batch_metrics(
-        ctx["effective_orders"],
-        attempts,
-        ctx["plans"]["D"],
-        ctx["snapshot_settings"],
-        ctx["contact_count"],
-    )
-    return {"message": msg, "actuals": actuals, "attempts": [asdict(a) for a in attempts]}
+    with svc._lock:
+        ctx = svc.get_active_context()
+        if gps_available() and ctx["meta"].get("source_label") == "csv_upload":
+            raise HTTPException(status_code=403, detail="Use authenticated rider outcome reporting for this batch.")
+        # Keep legacy API clients compatible, but validate the versioned UI submission.
+        if req.batch_id is not None or req.snapshot_id is not None:
+            if (req.batch_id != ctx["batch_id"] or req.snapshot_id != ctx["snapshot_id"]
+                    or ctx["stale_plans"]):
+                raise HTTPException(409, "Delivery plan changed. Refresh assignments before reporting an outcome.")
+        assigned = next((r for r in ctx["plans"]["D"].routes if r.rider_id == req.rider_id), None)
+        if assigned is None or not any(req.order_id in s.order_ids for s in assigned.stops):
+            raise HTTPException(403, "Order is not assigned to this rider.")
+        previous = svc.storage.list_delivery_attempts(ctx["batch_id"])
+        if req.expected_attempts is not None and sum(a.order_id == req.order_id for a in previous) != req.expected_attempts:
+            raise HTTPException(409, "Outcome already changed. Refresh before attempting another delivery.")
+        ok, msg = svc.storage.record_delivery_attempt(
+            ctx["batch_id"], req.order_id, req.rider_id, req.status, req.failure_reason, expected_attempts=req.expected_attempts
+        )
+        if not ok:
+            raise HTTPException(status_code=409 if msg.startswith("Outcome already changed.") else 400, detail=msg)
+        attempts = svc.storage.list_delivery_attempts(ctx["batch_id"])
+        actuals = compute_actual_batch_metrics(
+            ctx["effective_orders"], attempts, ctx["plans"]["D"],
+            ctx["snapshot_settings"], ctx["contact_count"],
+        )
+        return {"batch_id": ctx["batch_id"], "message": msg, "actuals": actuals, "attempts": [asdict(a) for a in attempts]}
 
 
 @router.get("/exports/{kind}")

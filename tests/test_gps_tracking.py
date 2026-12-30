@@ -159,3 +159,39 @@ def test_gps_last_known_location_expires() -> None:
     assert tracker.list_for_plan("B1", "S1", {"R1"})[0]["status"] == "offline"
     tracker._points["R1"]["received_mono"] -= 600
     assert tracker.list_for_plan("B1", "S1", {"R1"}) == []
+
+
+def test_synthetic_movement_and_plan_isolation(monkeypatch):
+    from datetime import timedelta
+    import backend.gps as gps
+    clock = [1000.0]
+    monkeypatch.setattr(gps.time, "monotonic", lambda: clock[0])
+    tracker = GpsTracker()
+    captured = datetime.now(timezone.utc) - timedelta(seconds=15)
+    first = tracker.record("R1", "batch", "plan", 12.9, 77.6, 8, captured)
+    assert first["status"] == "live" and first["age_seconds"] >= 15
+    clock[0] += 6
+    next_point = tracker.record("R1", "batch", "plan", 12.901, 77.602, 7, captured + timedelta(seconds=6))
+    assert next_point["lat"] != first["lat"]
+    clock[0] += 6
+    with pytest.raises(HTTPException) as rejected:
+        tracker.record("R1", "batch", "plan", 12.9, 77.6, 8, captured)
+    assert rejected.value.status_code == 409
+    assert tracker.list_for_plan("batch", "plan", {"R1"})[0]["lat"] == next_point["lat"]
+    assert tracker.list_for_plan("batch", "other-plan", {"R1"}) == []
+    assert tracker.list_for_plan("other-batch", "plan", {"R1"}) == []
+    assert tracker.list_for_plan("batch", "plan", {"R2"}) == []
+    tracker.stop("R1")
+    assert tracker.list_for_plan("batch", "plan", {"R1"})[0]["status"] == "offline"
+    clock[0] += 901
+    tracker.purge_expired()
+    assert tracker.list_for_plan("batch", "plan", {"R1"}) == []
+
+
+def test_delayed_gps_sample_does_not_appear_fresh():
+    from datetime import timedelta
+    tracker = GpsTracker()
+    result = tracker.record("R1", "B", "S", 12.91, 77.64, 5,
+                            datetime.now(timezone.utc) - timedelta(seconds=95))
+    assert result["age_seconds"] >= 95
+    assert result["status"] == "stale"

@@ -84,6 +84,9 @@ class RiderOutcomeRequest(BaseModel):
     rider_id: str = Field(min_length=1)
     status: Literal["delivered", "failed"]
     failure_reason: str = ""
+    batch_id: str | None = Field(default=None, min_length=1, max_length=80)
+    snapshot_id: str | None = Field(default=None, min_length=1, max_length=80)
+    expected_attempts: int | None = Field(default=None, ge=0, le=1)
 
 
 class GpsLocationRequest(BaseModel):

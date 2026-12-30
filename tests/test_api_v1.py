@@ -191,3 +191,25 @@ def test_api_geometry_consolidation_rider_outcomes_and_benchmarks(tmp_path: Path
         assert len(bm["bench_30_seed"]) == 7
         assert len(bm["scalability"]) == 4
         assert len(bm["prevalence_scenarios"]) == 5
+
+
+def test_versioned_rider_outcomes_reject_wrong_rider_stale_and_duplicate(tmp_path):
+    with _make_client(tmp_path) as client:
+        manifest = client.get("/api/v1/riders/assignments?plan=D").json()
+        rider = next(r for r in manifest["riders"] if r["stops"])
+        order = rider["stops"][0]["order_ids"][0]
+        body = {"batch_id":manifest["batch_id"], "snapshot_id":manifest["snapshot_id"],
+                "rider_id":rider["rider_id"], "order_id":order, "status":"failed",
+                "failure_reason":"Customer not available", "expected_attempts":0}
+        path = "/api/v1/rider/outcomes"
+        assert client.post(path, json={**body, "rider_id":"R999"}).status_code == 403
+        assert client.post(path, json={**body, "batch_id":"another-batch"}).status_code == 409
+        assert client.post(path, json={**body, "snapshot_id":"old-snapshot"}).status_code == 409
+        assert client.post(path, json=body).status_code == 200
+        repeat = client.post(path, json=body)
+        assert repeat.status_code == 409
+        assert len(client.get(path).json()["attempts"]) == 1
+        retry = client.post(path, json={**body, "expected_attempts":1, "status":"delivered", "failure_reason":""})
+        assert retry.status_code == 200
+        assert len(retry.json()["attempts"]) == 2
+        assert retry.json()["actuals"]["completed_orders"] == 1
