@@ -213,7 +213,7 @@ def test_api_phase5_roi_geo_templates_and_upload_data_quality(tmp_path: Path) ->
         up = client.post("/api/v1/orders/upload", files={"file": ("client_real_batch.csv", csv_bytes, "text/csv")})
         assert up.status_code == 200
         dq = up.json()["data_quality_report"]
-        assert dq["row_count"] == 3 and "User-Uploaded CSV" in dq["data_origin"]
+        assert dq["row_count"] == 3 and dq["data_origin"] == "User-Uploaded CSV (Unverified source)"
 
 
 def test_roi_comparison_rejects_wrong_or_duplicate_coverage():

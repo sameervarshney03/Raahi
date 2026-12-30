@@ -72,8 +72,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const isCustomDataset =
     health?.dataset_kind === "custom" || scenarios?.active_meta.source_label === "csv_upload";
-  const activeOrderCount = health?.order_count ?? 60;
-  const datasetBadgeText = isCustomDataset
+  const activeOrderCount = health?.order_count;
+  const datasetBadgeText = activeOrderCount == null ? "Loading dataset..." : isCustomDataset
     ? `Custom Dataset · ${activeOrderCount} orders · IST`
     : `Synthetic Data · ${activeOrderCount} orders · IST`;
 
@@ -252,7 +252,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="mx-4 lg:mx-6 mt-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center gap-2">
             {apiError ? <AlertTriangle className="h-4 w-4 shrink-0" /> : <RefreshCw className="h-4 w-4 shrink-0 animate-spin" />}
             <span className="flex-1 min-w-[180px]">
-              {apiError && !healthFetching ? `The Raahi API is unavailable. ${healthError?.message ?? "It may be waking after an idle period."}` : "Waking the Raahi backend and loading the synthetic demo…"}
+              {apiError && !healthFetching ? `The Raahi API is unavailable. ${healthError?.message ?? "It may be waking after an idle period."}` : "Connecting to Raahi and loading the active dataset…"}
               <span className="sr-only"> API: {API_BASE}</span>
             </span>
             {apiError && <Button size="sm" variant="outline" disabled={healthFetching} onClick={() => void retryHealth()}>Retry connection</Button>}

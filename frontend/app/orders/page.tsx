@@ -17,7 +17,7 @@ import {
 import { api, ApiError } from "@/lib/api";
 import { parseCsvPreviewRows } from "@/lib/csvPreview";
 import { matchPin, pinFile, readPins, updateEntrancePinCsv } from "@/lib/addressCsv";
-import { useHealth, useInvalidateAllRaahi } from "@/hooks/useRaahi";
+import { useHealth, useRefreshBatchRaahi } from "@/hooks/useRaahi";
 import type { AddressReview, CsvValidationSummary, DataQualityReport, OrderItem } from "@/types/raahi";
 import {
   Badge,
@@ -149,7 +149,7 @@ export default function OrdersPage() {
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [resettingDemo, setResettingDemo] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const invalidate = useInvalidateAllRaahi();
+  const refreshBatch = useRefreshBatchRaahi();
   const health = useHealth();
 
   const uploadsAllowed = health.data?.csv_uploads_allowed ?? false;
@@ -185,7 +185,7 @@ export default function OrdersPage() {
     : activeAddressReview.data?.batch_id === health.data?.active_batch_id ? activeAddressReview.data : null;
 
   const { data, isPending, isError, error, refetch } = useQuery({
-    queryKey: ["orders", search, payment, addressType, highRiskOnly, page],
+    queryKey: ["orders", search, payment, addressType, highRiskOnly, page, health.data?.active_batch_id],
     queryFn: () =>
       api.orders({
         search,
@@ -360,7 +360,7 @@ export default function OrdersPage() {
       setAddressReviewBatchId(res.batch_id);
       setStagedCsv(null);
       setPage(1);
-      await invalidate();
+      await refreshBatch();
     } catch (err) {
       if (err instanceof ApiError && err.payload && typeof err.payload === "object") {
         const d = (
@@ -457,7 +457,7 @@ export default function OrdersPage() {
       setConfirmingReset(false);
       setUploadSuccess("Restored the 60-order synthetic Bengaluru demo dataset.");
       setPage(1);
-      await invalidate();
+      await refreshBatch();
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Failed to reset demo dataset.";
       setUploadErrors([{ row_number: null, column: "*", cause: msg, remedy: "Try again shortly." }]);

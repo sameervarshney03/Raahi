@@ -21,6 +21,8 @@ import {
   useCustomerTokens,
   useDemoMode,
   useInvalidateAllRaahi,
+  useRefreshBatchRaahi,
+  useHealth,
   useSimState,
 } from "@/hooks/useRaahi";
 import { api, ApiError } from "@/lib/api";
@@ -52,6 +54,8 @@ const SPEEDS: Array<1 | 2 | 5 | 10 | 60> = [1, 2, 5, 10, 60];
 export default function LiveOperationsPage() {
   const qc = useQueryClient();
   const invalidate = useInvalidateAllRaahi();
+  const refreshBatch = useRefreshBatchRaahi();
+  const batchId = useHealth().data?.active_batch_id;
   const [sseConnected, setSseConnected] = useState(false);
   const { data: sim, isLoading, isError: simError, refetch: refetchSim } = useSimState(!sseConnected);
   const { data: demoMode } = useDemoMode(true);
@@ -141,9 +145,9 @@ export default function LiveOperationsPage() {
         if (stopped || activeSource !== source) return;
         try {
           const parsed: unknown = JSON.parse(ev.data);
-          if (!isSimulationSnapshot(parsed)) return;
+          if (!isSimulationSnapshot(parsed) || parsed.batch_id !== batchId) return;
           watchdog();
-          qc.setQueryData<SimulationStateResponse>(["simState"],
+          qc.setQueryData<SimulationStateResponse>(["simState", batchId],
             (previous) => newestSimulationSnapshot(previous, parsed));
           setSseConnected(true);
         } catch {
@@ -160,10 +164,10 @@ export default function LiveOperationsPage() {
       activeSource?.close();
       setSseConnected(false);
     };
-  }, [sim?.status, qc]);
+  }, [sim?.status, batchId, qc]);
 
   const applySimResponse = (nextSim: SimulationStateResponse) => {
-    qc.setQueryData<SimulationStateResponse>(["simState"],
+    qc.setQueryData<SimulationStateResponse>(["simState", nextSim.batch_id],
       (previous) => newestSimulationSnapshot(previous, nextSim));
   };
 
@@ -306,10 +310,14 @@ export default function LiveOperationsPage() {
     setBanner(null);
     try {
       const res = await api.demoModeStep(stepNum);
-      applySimResponse(res.simulation);
-      qc.setQueryData(["demoMode"], res.demo_mode);
+      if (stepNum === 1) {
+        await refreshBatch();
+      } else {
+        applySimResponse(res.simulation);
+        qc.setQueryData(["demoMode", res.simulation.batch_id], res.demo_mode);
+        await invalidate();
+      }
       setBanner({ kind: "ok", text: `Demo Step ${res.step_executed}: ${res.note}` });
-      await invalidate();
     } catch (err) {
       setBanner({
         kind: "err",
@@ -326,11 +334,9 @@ export default function LiveOperationsPage() {
     if (!beginAction()) return;
     setBanner(null);
     try {
-      const res = await api.demoModeReset();
-      applySimResponse(res.simulation);
-      qc.setQueryData(["demoMode"], res.demo_mode);
+      await api.demoModeReset();
+      await refreshBatch();
       setBanner({ kind: "ok", text: "Demo Mode reset to clean Seed-42 Bengaluru initial state." });
-      await invalidate();
     } catch (err) {
       setBanner({
         kind: "err",

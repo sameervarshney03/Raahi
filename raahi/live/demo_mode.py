@@ -14,11 +14,11 @@ DEMO_STEPS = [
     {"step": 1, "id": "load_batch", "title": "1. Load Synthetic Bengaluru Batch", "description": "Load Seed-42 Bengaluru 60-parcel hub batch (4 riders, 15 kg capacity)."},
     {"step": 2, "id": "show_baseline", "title": "2. Inspect Baseline Dispatch (S1 & Plan A)", "description": "View baseline unoptimised dispatch distance, rider minutes, and failure exposure."},
     {"step": 3, "id": "optimise_routes", "title": "3. Optimise Delivery Routes (Plan D)", "description": "Run PyVRP grouped consolidation + parcel-level risk-aware slot scheduling."},
-    {"step": 4, "id": "show_consolidation", "title": "4. Inspect Gate Consolidation (V_E17)", "description": "Examine 60 parcels collapsed into 24 stops, saving 108 min of gate entry time."},
+    {"step": 4, "id": "show_consolidation", "title": "4. Inspect Gate Consolidation", "description": "Inspect grouped deliveries and gate entry time savings in the current plan."},
     {"step": 5, "id": "inspect_risk", "title": "5. Inspect High-Risk Delivery (A149)", "description": "Review high-risk COD/afternoon order risk score and slot alternatives."},
     {"step": 6, "id": "start_sim", "title": "6. Start Live Delivery Simulation (60x)", "description": "Launch backend simulation clock and advance riders onto Bengaluru corridors."},
     {"step": 7, "id": "customer_unavailable", "title": "7. Trigger Customer Unavailability", "description": "Customer shifts availability window; evaluate Scenario A/B/C and slot risk."},
-    {"step": 8, "id": "rider_breakdown", "title": "8. Trigger Rider Breakdown (R2)", "description": "Mark rider R2 unavailable mid-route with stranded onboard parcels."},
+    {"step": 8, "id": "rider_breakdown", "title": "8. Trigger Rider Breakdown", "description": "Select an available rider with pending parcels and simulate a breakdown."},
     {"step": 9, "id": "preview_replan", "title": "9. Preview Dynamically Optimised Routes", "description": "Compare Scenario A (before), B (unoptimised fallback), and C (physical handover rescue)."},
     {"step": 10, "id": "accept_plan", "title": "10. Accept Revised Plan", "description": "Commit rolling-horizon rescue routes while keeping completed deliveries frozen."},
     {"step": 11, "id": "impact_summary", "title": "11. Inspect Updated ETAs & Financial Impact", "description": "Verify loss avoided, residual cost, handover surcharge, and updated rider ETAs."},
@@ -54,6 +54,13 @@ def execute_demo_step(
         note = "Loaded deterministic Bengaluru Seed-42 batch (60 parcels, 4 riders)."
     elif step_num in (2, 3, 4, 5):
         note = DEMO_STEPS[step_num - 1]["description"]
+        if step_num == 4:
+            plan = sim_state.active_plan
+            note = (
+                f"{len(plan.assigned_order_ids)} assigned parcels across "
+                f"{sum(len(route.stops) for route in plan.routes)} delivery stops; "
+                f"{plan.total_entry_saved_s // 60} min of gate entry time saved."
+            )
         append_timeline_event(
             sim_state,
             event_type="demo_step",
@@ -100,7 +107,7 @@ def execute_demo_step(
             accept_pending_proposal(sim_state, sim_state.pending_proposal["proposal_id"])
         note = res["message"]
     elif step_num == 8:
-        # Trigger R2 breakdown (or first available rider with pending parcels)
+        # Select the first available rider with pending parcels.
         cand_rid = next(
             (
                 r.rider_id
