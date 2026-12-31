@@ -24,6 +24,8 @@ BUNDLED_CACHE_DIR = Path(__file__).resolve().parent.parent / "data" / "precomput
 
 def validate_public_routing_settings(settings: ScenarioSettings) -> None:
     """Reject user-selected network destinations outside approved public OSRM providers."""
+    if os.getenv("RAAHI_OFFLINE_DEMO", "0") == "1" and settings.routing_provider == "osrm":
+        raise ValueError("External OSRM routing is disabled in offline finale mode. Choose offline Haversine.")
     if os.getenv("RAAHI_PUBLIC_DEMO", "0") != "1" or settings.routing_provider != "osrm":
         return
     allowed = [url.strip().rstrip("/") for url in os.getenv("RAAHI_ALLOWED_OSRM_URLS", "https://router.project-osrm.org").split(",") if url.strip()]

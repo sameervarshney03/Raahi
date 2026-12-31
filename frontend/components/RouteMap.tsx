@@ -36,9 +36,10 @@ class MapErrorBoundary extends React.Component<{ children: React.ReactNode; fall
 export function RouteMap(props: RouteMapProps) {
   const [webglReady, setWebglReady] = useState<boolean | null>(null);
   const fail = React.useCallback(() => { webglUnavailable = true; setWebglReady(false); }, []);
-  useEffect(() => { setWebglReady(canUseWebGL()); }, []);
+  const offlineDemo = process.env.NEXT_PUBLIC_RAAHI_OFFLINE_MAP === "1";
+  useEffect(() => { setWebglReady(offlineDemo ? false : canUseWebGL()); }, [offlineDemo]);
   if (webglReady === null) return <div className={`rounded-lg border border-slate-200 bg-slate-100 ${props.heightClass ?? "h-[430px]"}`} aria-label="Loading route map" />;
-  if (!webglReady) return <SchematicRouteMap {...props} />;
+  if (!webglReady) return <SchematicRouteMap {...props} offlineDemo={offlineDemo} />;
   return <MapErrorBoundary fallback={<SchematicRouteMap {...props} />} onFailure={fail}><WebGLRouteMap {...props} onMapFailure={fail} /></MapErrorBoundary>;
 }
 

@@ -101,3 +101,6 @@ frontend_phase3_edit.py
 .next-phase3-build/
 .next-phase4-build/
 .next-phase5-build/
+.next-phase6-dev/
+.next-finale-dev/
+.next-finale-local/

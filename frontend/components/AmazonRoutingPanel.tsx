@@ -8,7 +8,7 @@ import type {AmazonRoutingMethod} from "@/types/raahi";
 
 const methods: AmazonRoutingMethod[] = ["recorded","nearest","raahi"];
 const labels = {recorded:"Recorded order",nearest:"Nearest neighbour",raahi:"Raahi optimizer"};
-const pct = (v:number|null) => v===null?"Not comparable":v.toFixed(1)+"%";
+const pct = (v:number|null) => v===null?"Not comparable":v.toFixed(2)+"%";
 const hours = (v:number) => (v/3600).toFixed(2)+" h";
 
 export function AmazonRoutingPanel() {
@@ -32,9 +32,9 @@ export function AmazonRoutingPanel() {
     </CardHeader>
     <CardContent className="space-y-4">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        {[[ "Routes",ev.route_count],["Dropoff stops",ev.stops],["Parcel entries",ev.parcels],["Travel-time reduction vs recorded",pct(o.travel_reduction_vs_recorded_pct)]].map(([k,v])=><div key={k} className="rounded-md bg-slate-50 border p-3"><p className="text-xs text-slate-500">{k}</p><p className="text-xl font-semibold tabular-nums">{typeof v==="number"?v.toLocaleString():v}</p></div>)}
+        {[[ "Routes",ev.route_count],["Dropoff stops",ev.stops],["Travel-time reduction vs recorded",pct(o.travel_reduction_vs_recorded_pct)],["Travel-time reduction vs nearest",pct(o.travel_reduction_vs_nearest_pct)]].map(([k,v])=><div key={k} className="rounded-md bg-slate-50 border p-3"><p className="text-xs text-slate-500">{k}</p><p className="text-xl font-semibold tabular-nums">{typeof v==="number"?v.toLocaleString():v}</p></div>)}
       </div>
-      <p className="text-xs text-slate-600">{o.paired_routes}/{ev.route_count} fully matched routes ({o.paired_stops.toLocaleString()} stops, {o.paired_parcel_entries.toLocaleString()} parcel entries). {ev.duplicate_parcel_routes} routes excluded due to duplicate source parcel identifiers. Travel-only test relaxes service, time windows and capacity; the stricter sensitivity below is separate.</p>
+      <p className="text-xs text-slate-600">{ev.parcels.toLocaleString()} source parcel entries. {o.paired_routes}/{ev.route_count} fully matched routes ({o.paired_stops.toLocaleString()} stops, {o.paired_parcel_entries.toLocaleString()} parcel entries). {ev.duplicate_parcel_routes} routes excluded due to duplicate source parcel identifiers. Travel-only test relaxes service, time windows and capacity; the stricter sensitivity below is separate.</p>
       <div className="h-[190px]"><ResponsiveContainer width="100%" height="100%"><BarChart data={methods.map(m=>({name:labels[m],Hours:Number((o.totals[m].travel_s/3600).toFixed(2))}))} margin={{top:5,right:10,left:0,bottom:5}}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="name" tick={{fontSize:10}}/><YAxis unit=" h" tick={{fontSize:10}}/><Tooltip/><Bar dataKey="Hours" fill="#0f766e"/></BarChart></ResponsiveContainer></div>
       <div className="overflow-x-auto"><table className="w-full text-xs"><thead className="bg-slate-50 text-slate-600"><tr>{["Method","Complete / feasible","Estimated travel","Geodesic km"].map(k=><th key={k} className="p-2 text-left">{k}</th>)}</tr></thead><tbody>{methods.map(m=><tr key={m} className="border-t"><td className="p-2 font-medium">{labels[m]}</td><td className="p-2">{o.feasible_routes[m]}/{o.routes}</td><td className="p-2">{hours(o.totals[m].travel_s)}</td><td className="p-2">{o.totals[m].geodesic_km.toFixed(1)}</td></tr>)}</tbody></table></div>
       <h3 className="text-sm font-medium">City breakdown</h3>

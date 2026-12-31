@@ -21,8 +21,8 @@ REGIONS = {
 }
 AMAZON_NOTICE = (
     "Amazon historical route sample with synthetic operational attributes and obfuscated coordinates. "
-    "Routes, costs (INR assumptions), fleet and risk scores are simulated; the existing risk model is "
-    "trained on synthetic Bengaluru history, not validated on Amazon. No actual Amazon savings are claimed."
+    "Routes, costs (INR assumptions) and fleet are simulated. Slot/ETA risk uses the synthetic Bengaluru model; "
+    "separate Amazon research screening and matched-route benchmarks are available in Risk and Benchmarks when configured. No actual Amazon savings are claimed."
 )
 
 

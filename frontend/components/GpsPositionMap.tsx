@@ -5,7 +5,7 @@ import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { GpsPosition } from "@/lib/gpsApi";
 
-const cartoKey = process.env.NEXT_PUBLIC_CARTO_API_KEY?.trim() ?? "";
+const cartoKey = process.env.NEXT_PUBLIC_RAAHI_OFFLINE_MAP === "1" ? "" : process.env.NEXT_PUBLIC_CARTO_API_KEY?.trim() ?? "";
 const styleUrl = `https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json?key=${encodeURIComponent(cartoKey)}`;
 const offlineStyle: maplibregl.StyleSpecification = {
   version: 8,

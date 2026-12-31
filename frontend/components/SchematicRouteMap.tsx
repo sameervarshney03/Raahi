@@ -15,6 +15,7 @@ export interface SchematicRouteMapProps {
   onSelectRider?: (riderId: string) => void;
   geoData?: GeoAnalyticsResponse;
   geoLayer?: GeoLayerType;
+  offlineDemo?: boolean;
 }
 
 type Point = [number, number];
@@ -31,7 +32,7 @@ function geoAppearance(layer: GeoLayerType, node: GeoAnalyticsResponse["nodes"][
   }
 }
 
-export function SchematicRouteMap({ geometry, assignments = [], selectedRider = "all", highlightOrderId = "", heightClass = "h-[430px]", onSelectStop, liveSim, onSelectRider, geoData, geoLayer = "none" }: SchematicRouteMapProps) {
+export function SchematicRouteMap({ geometry, assignments = [], selectedRider = "all", highlightOrderId = "", heightClass = "h-[430px]", onSelectStop, liveSim, onSelectRider, geoData, geoLayer = "none", offlineDemo = false }: SchematicRouteMapProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const depot = liveSim?.depot ?? geometry?.depot;
   const routes = geometry?.routes.filter((r) => selectedRider === "all" || r.rider_id === selectedRider) ?? [];
@@ -67,7 +68,7 @@ export function SchematicRouteMap({ geometry, assignments = [], selectedRider = 
   return (
     <div className="relative rounded-lg border border-slate-200 bg-slate-100 overflow-hidden" data-testid="schematic-route-map">
       <div className="absolute left-3 top-3 z-10 rounded-md border border-amber-200 bg-amber-50/95 px-2.5 py-1 text-[11px] font-medium text-amber-900 shadow-xs">
-        Interactive map unavailable. Showing schematic routes.
+        {offlineDemo ? "Offline demo: schematic routes (no road basemap)." : "Interactive map unavailable. Showing schematic routes."}
       </div>
       <svg className={`w-full ${heightClass}`} viewBox="0 0 1000 640" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Schematic routes showing the hub, rider routes and delivery stops">
         <rect width="1000" height="640" fill="#F1F5F9" />
