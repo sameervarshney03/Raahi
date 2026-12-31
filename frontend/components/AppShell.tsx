@@ -40,6 +40,7 @@ const NAV_ITEMS = [
   { href: "/business", label: "Business Impact", icon: TrendingUp },
   { href: "/rider", label: "Rider View", icon: Smartphone },
   { advanced: true, href: "/gps/dispatcher", label: "Real Rider GPS", icon: MapPin },
+  { href: "/analytics", label: "Research Analytics", icon: BarChart3 },
   { advanced: true, href: "/benchmarks", label: "Benchmarks & ML", icon: BarChart3 },
 ];
 
@@ -93,7 +94,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     health?.dataset_kind === "custom" || scenarios?.active_meta.source_label === "csv_upload";
   const city = health?.region?.city ?? "Bengaluru";
   const tz = health?.region?.timezone ?? "Asia/Kolkata";
-  const origin = isCustomDataset ? "Custom CSV" : health?.region?.kind === "amazon_augmented" ? "Amazon augmented" : "Synthetic";
+  const origin = isCustomDataset ? "Custom CSV" : health?.region?.kind === "amazon_augmented" ? "Amazon augmented" : health?.region?.kind === "synthetic_inspired" ? "Amazon-informed synthetic" : "Synthetic";
   const activeOrderCount = health?.order_count;
   const datasetBadgeText = activeOrderCount == null ? "Loading dataset..." : `${origin} · ${activeOrderCount} orders · ${tz}`;
 

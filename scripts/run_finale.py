@@ -91,7 +91,7 @@ def main(args):
         if health["order_count"]!=60 or not all(r["available"] for r in regions["regions"]) or not risk_evidence["available"] or not routing_evidence["available"]:
             raise RuntimeError("Demo preflight failed. Verify input folders and logs.")
         if args.warm:
-            for page in ("/","/routes","/risk","/benchmarks","/live"):
+            for page in ("/","/routes","/risk","/benchmarks","/analytics","/live"):
                 wait_for(WEB+page,children)
         else:
             wait_for(WEB,children)
@@ -124,5 +124,5 @@ if __name__ == "__main__":
     parser.add_argument("--routing",type=Path,required=True)
     parser.add_argument("--run-dir",type=Path,default=Path(tempfile.gettempdir()))
     parser.add_argument("--production",action="store_true",help="Build and serve local production frontend instead of dev.")
-    parser.add_argument("--warm",action="store_true",help="Prewarm five demo pages before presenting.")
+    parser.add_argument("--warm",action="store_true",help="Prewarm six demo pages before presenting.")
     main(parser.parse_args())
