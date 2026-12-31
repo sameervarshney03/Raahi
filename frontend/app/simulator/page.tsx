@@ -212,7 +212,7 @@ export default function CostSimulatorPage() {
               className="w-full h-9 rounded-md border border-slate-300 bg-white px-2.5 text-sm disabled:bg-slate-100 disabled:text-slate-500"
             >
               <option value="25|1.15">Light Traffic (25 km/h · 1.15×)</option>
-              <option value="20|1.3">Normal Bengaluru (20 km/h · 1.30×)</option>
+              <option value="20|1.3">Urban model (20 km/h · 1.30×)</option>
               <option value="15|1.45">Peak Congestion (15 km/h · 1.45×)</option>
               <option value="12|1.6">Heavy Rain / Peak (12 km/h · 1.60×)</option>
             </select>
@@ -426,7 +426,7 @@ export default function CostSimulatorPage() {
                 <tr>
                   <th className="px-3 py-2 text-left">Order</th>
                   <th className="px-3 py-2 text-left">Rider · Visit</th>
-                  <th className="px-3 py-2 text-left">ETA (IST)</th>
+                  <th className="px-3 py-2 text-left">ETA (local time)</th>
                   <th className="px-3 py-2 text-right">Alloc Travel</th>
                   <th className="px-3 py-2 text-right">Alloc Labour</th>
                   <th className="px-3 py-2 text-right">Exp Retry</th>

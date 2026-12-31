@@ -9,6 +9,9 @@ from pydantic import BaseModel, Field
 
 
 class ScenarioSettingsSchema(BaseModel):
+    region_id: str = "bengaluru"
+    city: str = "Bengaluru"
+    timezone: str = "Asia/Kolkata"
     depot_id: str = "HUB_HSR"
     depot_name: str = "HSR Layout Hub (Synthetic)"
     depot_lat: float = 12.9116

@@ -110,11 +110,12 @@ export default function CustomerTrackPage({
               </div>
             </div>
           </div>
-          <Badge variant="teal">{view.dataset_kind === "custom" ? "CUSTOM DATA DEMO" : "SYNTHETIC DEMO"}</Badge>
+          <Badge variant="teal">{view.dataset_kind === "custom" ? "CUSTOM DATA DEMO" : view.dataset_kind === "amazon_augmented" ? "AMAZON AUGMENTED SIMULATION" : "SYNTHETIC DEMO"}</Badge>
         </div>
       </header>
 
       <main className="max-w-2xl mx-auto p-4 sm:p-6 space-y-4">
+        {view.region && <p className="text-xs text-slate-600">{view.region.city} · Local schedule: {view.region.timezone}. {view.region.notice}</p>}
         {isError && <div role="alert" className="text-xs text-amber-800 bg-amber-50 rounded p-2 flex items-center justify-between gap-2">
           <span>Live tracking updates interrupted; showing the last confirmed status.</span>
           <Button size="sm" variant="outline" onClick={() => void refetch()}>Retry connection</Button>
@@ -216,7 +217,7 @@ export default function CustomerTrackPage({
                       <option value="" disabled>Select an available delivery window</option>
                       {view.feasible_slots.map((sl) => (
                         <option key={slotKey(sl)} value={slotKey(sl)}>
-                          {sl.label} ({sl.start_ist}–{sl.end_ist} IST)
+                          {sl.label} ({sl.start_ist}–{sl.end_ist} local time)
                         </option>
                       ))}
                     </select>

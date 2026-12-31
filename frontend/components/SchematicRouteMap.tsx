@@ -53,10 +53,11 @@ export function SchematicRouteMap({ geometry, assignments = [], selectedRider = 
     });
     return result.filter(([lon, lat]) => Number.isFinite(lon) && Number.isFinite(lat));
   })();
-  const minX = Math.min(...points.map((p) => p[0]), 77.6389);
-  const maxX = Math.max(...points.map((p) => p[0]), 77.6389);
-  const minY = Math.min(...points.map((p) => p[1]), 12.9116);
-  const maxY = Math.max(...points.map((p) => p[1]), 12.9116);
+  const extent = points.length ? points : [[0, 0]];
+  const minX = Math.min(...extent.map(p => p[0]));
+  const maxX = Math.max(...extent.map(p => p[0]));
+  const minY = Math.min(...extent.map(p => p[1]));
+  const maxY = Math.max(...extent.map(p => p[1]));
   const project = ([lon, lat]: Point): Point => [50 + ((lon - minX) / Math.max(maxX - minX, 0.001)) * 900, 590 - ((lat - minY) / Math.max(maxY - minY, 0.001)) * 540];
   const path = (coords: Point[]) => coords.filter(([lon, lat]) => Number.isFinite(lon) && Number.isFinite(lat)).map((p) => project(p).join(",")).join(" ");
   const activate = (action: () => void) => (event: React.KeyboardEvent<SVGGElement>) => {

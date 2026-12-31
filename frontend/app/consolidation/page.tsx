@@ -78,9 +78,9 @@ export default function ConsolidationPage() {
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
                   <th className="px-3 py-2 text-left">Visit / Gate</th>
-                  <th className="px-3 py-2 text-left">Rider · Scheduled (IST)</th>
+                  <th className="px-3 py-2 text-left">Rider · Scheduled (local time)</th>
                   <th className="px-3 py-2 text-right">Parcels</th>
-                  <th className="px-3 py-2 text-left">Shared Window (IST)</th>
+                  <th className="px-3 py-2 text-left">Shared Window (local time)</th>
                   <th className="px-3 py-2 text-right">Service (vs Sep)</th>
                   <th className="px-3 py-2 text-right">Saved</th>
                   <th className="px-3 py-2 text-left">Rider Capacity Util.</th>
@@ -154,11 +154,11 @@ export default function ConsolidationPage() {
                                     <span>{p.weight_g} g</span>
                                   </div>
                                   <div className="text-[11px] text-slate-600 mt-0.5">
-                                    {p.payment} · {p.address_type} · {p.promised_window_ist} IST
+                                    {p.payment} · {p.address_type} · {p.promised_window_ist} local time
                                   </div>
                                   {p.confirmed_window_ist && (
                                     <div className="text-[11px] text-teal-700 font-medium">
-                                      Confirmed: {p.confirmed_window_ist} IST
+                                      Confirmed: {p.confirmed_window_ist} local time
                                     </div>
                                   )}
                                 </div>

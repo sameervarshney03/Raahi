@@ -91,3 +91,11 @@ tmp_*
 Thumbs.db
 desktop.ini
 FINAL_SUBMISSION_DATA/
+
+# Local regional inputs and test dependencies are never committed.
+.phase3-*
+phase3_edit.py
+phase3_extra.py
+phase3_polish.py
+frontend_phase3_edit.py
+.next-phase3-build/

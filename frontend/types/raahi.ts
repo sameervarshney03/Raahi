@@ -7,7 +7,20 @@ export type RoutingMode =
   | "osrm_fallback_offline"
   | "local_json";
 
+export interface Region {
+  id: string;
+  city: string;
+  timezone: string;
+  kind: "synthetic" | "synthetic_inspired" | "amazon_augmented";
+  notice?: string;
+  currency?: string;
+  available?: boolean;
+}
+
 export interface ScenarioSettings {
+  region_id?: string;
+  city?: string;
+  timezone?: string;
   depot_id: string;
   depot_name: string;
   depot_lat: number;
@@ -49,7 +62,8 @@ export interface HealthResponse {
   public_demo?: boolean;
   csv_uploads_allowed?: boolean;
   gps_available?: boolean;
-  dataset_kind?: "synthetic" | "custom";
+  dataset_kind?: "synthetic" | "custom" | "amazon_augmented" | "synthetic_inspired";
+  region?: Region;
   dataset_name?: string;
   source_label?: string;
 }
@@ -694,7 +708,8 @@ export interface SimulationStateResponse {
 
 export interface CustomerPortalView {
   snapshot_revision?: string;
-  dataset_kind: "synthetic" | "custom";
+  dataset_kind: "synthetic" | "custom" | "amazon_augmented" | "synthetic_inspired";
+  region?: Region;
   token: string;
   order_id: string;
   customer_alias: string;

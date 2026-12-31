@@ -123,6 +123,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
 
             is_expensive = (
                 path in expensive
+                or (path.startswith("/api/v1/regions/") and path.endswith("/load"))
                 or path.endswith("/settings")
                 or path.startswith("/api/v1/disruptions/")
                 or (path.startswith("/api/v1/customer/track/") and path.endswith("/action"))

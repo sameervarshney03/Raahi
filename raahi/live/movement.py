@@ -173,7 +173,7 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
                 state,
                 event_type="traffic_cleared",
                 title=f"Traffic Cleared ({tz.get('area', 'corridor')})",
-                summary=f"Temporary {tz.get('multiplier', 1.0)}x traffic congestion expired at {seconds_to_ist(t)} IST.",
+                summary=f"Temporary {tz.get('multiplier', 1.0)}x traffic congestion expired at {seconds_to_ist(t)} local time.",
             )
         else:
             still_active_traffic.append(tz)
@@ -219,7 +219,7 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
             state,
             event_type="deliveries_completed",
             title=f"Completed {len(newly_delivered)} Delivery(s)",
-            summary=f"Settled parcels {', '.join(newly_delivered[:6])}{'...' if len(newly_delivered) > 6 else ''} by {seconds_to_ist(t)} IST.",
+            summary=f"Settled parcels {', '.join(newly_delivered[:6])}{'...' if len(newly_delivered) > 6 else ''} by {seconds_to_ist(t)} local time.",
             details={"order_ids": newly_delivered},
         )
 
@@ -393,7 +393,7 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
             state,
             event_type="simulation_completed",
             title="All Routes Completed",
-            summary=f"All active riders returned to hub by {seconds_to_ist(t)} IST.",
+            summary=f"All active riders returned to hub by {seconds_to_ist(t)} local time.",
         )
 
     # Stop marker statuses for MapLibre

@@ -327,7 +327,7 @@ export default function OverviewPage() {
                         {q.order_id} <span className="text-slate-400">({q.entrance_id})</span>
                       </td>
                       <td className="px-3 py-2 text-slate-600">
-                        {q.rider_id} · {q.current_eta_ist} IST
+                        {q.rider_id} · {q.current_eta_ist} local time
                       </td>
                       <td className="px-3 py-2 text-right font-medium text-amber-700 tabular-nums">
                         {formatPct(q.current_prob)}

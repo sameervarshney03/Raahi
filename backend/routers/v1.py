@@ -55,6 +55,8 @@ from raahi.rider_inputs import validate_riders_csv_text
 from raahi.risk import RiskModelBundle
 from raahi.travel import classify_routing_mode
 
+from raahi.regions import available_scenarios, region_metadata
+
 router = APIRouter(prefix="/api/v1", tags=["Raahi API v1"])
 
 
@@ -125,10 +127,27 @@ def health_check(svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
         "public_demo": is_public_demo(),
         "csv_uploads_allowed": is_csv_upload_allowed(),
         "gps_available": gps_available(),
-        "dataset_kind": "custom" if source_label == "csv_upload" else "synthetic",
+        "dataset_kind": "custom" if source_label == "csv_upload" else region_metadata(st)["kind"],
+        "region": region_metadata(st),
         "dataset_name": ctx["meta"].get("batch_name"),
         "source_label": source_label,
     }
+
+
+@router.get("/regions")
+def list_regions() -> dict[str, Any]:
+    return {"regions": available_scenarios()}
+
+
+@router.post("/regions/{region_id}/load")
+def load_region(region_id: str, svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
+    try:
+        bid = svc.load_region(region_id)
+        ctx = svc.get_active_context(batch_id=bid)
+        return {"batch_id": bid, "order_count": len(ctx["orders"]),
+                "region": region_metadata(ctx["settings"])}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/demo/load")

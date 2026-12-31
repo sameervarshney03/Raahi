@@ -44,7 +44,7 @@ def ensure_customer_tokens_for_batch(
                     "timestamp_ist": now_ist_iso(),
                     "message": (
                         f"Your parcel {o.order_id} is scheduled for {seconds_to_ist(o.window_start_s)}–"
-                        f"{seconds_to_ist(o.window_end_s)} IST at gate {o.entrance_id}. "
+                        f"{seconds_to_ist(o.window_end_s)} local time at gate {o.entrance_id}. "
                         f"No live SMS sent (simulated notification)."
                     ),
                 }
@@ -55,16 +55,16 @@ def ensure_customer_tokens_for_batch(
     return mapping
 
 
-def _feasible_slot_options(order: Order, rb: RiskModelBundle, min_start_s: int) -> list[dict[str, Any]]:
+def _feasible_slot_options(order: Order, rb: RiskModelBundle, min_start_s: int, shift_start_s: int = 9*3600, shift_end_s: int = 18*3600) -> list[dict[str, Any]]:
     slots = [
-        ("morning", "Morning (09:00–12:00 IST)", 9 * 3600, 12 * 3600),
-        ("afternoon", "Afternoon (12:00–16:00 IST)", 12 * 3600, 16 * 3600),
-        ("evening", "Evening (16:00–18:00 IST)", 16 * 3600, 18 * 3600),
+        ("morning", "Morning (09:00–12:00 local time)", 9 * 3600, 12 * 3600),
+        ("afternoon", "Afternoon (12:00–16:00 local time)", 12 * 3600, 16 * 3600),
+        ("evening", "Evening (16:00–18:00 local time)", 16 * 3600, 18 * 3600),
     ]
     out: list[dict[str, Any]] = []
     for name, label, s0, s1 in slots:
-        lo = max(order.window_start_s, s0, min_start_s)
-        hi = min(order.window_end_s, s1)
+        lo = max(order.window_start_s, s0, min_start_s, shift_start_s)
+        hi = min(order.window_end_s, s1, shift_end_s)
         if hi - lo < 300:
             continue
         p_fail = rb.score_order_slot(order, name)[0] if rb.available else 0.0
@@ -100,9 +100,9 @@ def build_customer_portal_view(
     eta_s = ost.eta_s if ost else None
     eta_window = (
         f"{seconds_to_ist(max(order.effective_start_s, eta_s - 900))}–"
-        f"{seconds_to_ist(min(order.effective_end_s, eta_s + 900))} IST"
+        f"{seconds_to_ist(min(order.effective_end_s, eta_s + 900))} local time"
         if eta_s is not None
-        else f"{seconds_to_ist(order.effective_start_s)}–{seconds_to_ist(order.effective_end_s)} IST"
+        else f"{seconds_to_ist(order.effective_start_s)}–{seconds_to_ist(order.effective_end_s)} local time"
     )
     status_display = ost.status if ost else "pending"
 
@@ -114,20 +114,20 @@ def build_customer_portal_view(
         "weight_g": order.weight_g,
         "payment": order.payment,
         "delivery_status": status_display,
-        "promised_window_ist": f"{seconds_to_ist(order.window_start_s)}–{seconds_to_ist(order.window_end_s)} IST",
+        "promised_window_ist": f"{seconds_to_ist(order.window_start_s)}–{seconds_to_ist(order.window_end_s)} local time",
         "confirmed_window_ist": (
-            f"{seconds_to_ist(order.confirmed_start_s)}–{seconds_to_ist(order.confirmed_end_s)} IST"
+            f"{seconds_to_ist(order.confirmed_start_s)}–{seconds_to_ist(order.confirmed_end_s)} local time"
             if order.has_confirmation
             else None
         ),
         "eta_window_ist": eta_window,
-        "exact_eta_ist": f"{seconds_to_ist(eta_s)} IST" if eta_s is not None else "Pending dispatch",
+        "exact_eta_ist": f"{seconds_to_ist(eta_s)} local time" if eta_s is not None else "Pending dispatch",
         "availability_confirmed": bool(rec.get("availability_confirmed", order.has_confirmation)),
         "landmark_note": ost.landmark_note if ost and ost.landmark_note else rec.get("landmark_note", ""),
         "security_desk_authorized": (
             ost.security_desk_authorized if ost else bool(rec.get("security_desk_authorized", False))
         ),
-        "feasible_slots": _feasible_slot_options(order, rb, sim_state.sim_time_s),
+        "feasible_slots": _feasible_slot_options(order, rb, sim_state.sim_time_s, sim_state.settings.shift_start_s, sim_state.settings.shift_end_s),
         "notifications": list(rec.get("notifications", [])),
         "simulated_notice": "Demo tracking portal. Notifications are simulated; no messages are sent.",
     }
@@ -164,7 +164,7 @@ def handle_customer_action(
         rec["availability_confirmed"] = True
         cs = str(payload.get("start_ist", seconds_to_ist(order.effective_start_s)))
         ce = str(payload.get("end_ist", seconds_to_ist(order.effective_end_s)))
-        req_summary = f"Customer confirmed availability for {oid} ({cs}–{ce} IST)."
+        req_summary = f"Customer confirmed availability for {oid} ({cs}–{ce} local time)."
         res = trigger_disruption(
             sim_state,
             rb,
@@ -187,13 +187,13 @@ def handle_customer_action(
             if hi - lo < 300:
                 return False, {
                     "detail": (
-                        f"Requested window {cs}–{ce} IST does not overlap promised delivery bounds "
-                        f"{seconds_to_ist(order.window_start_s)}–{seconds_to_ist(order.window_end_s)} IST."
+                        f"Requested window {cs}–{ce} local time does not overlap promised delivery bounds "
+                        f"{seconds_to_ist(order.window_start_s)}–{seconds_to_ist(order.window_end_s)} local time."
                     )
                 }
             cs, ce = seconds_to_ist(lo), seconds_to_ist(hi)
         rec["availability_confirmed"] = True
-        req_summary = f"Customer requested slot change for {oid} to {cs}–{ce} IST."
+        req_summary = f"Customer requested slot change for {oid} to {cs}–{ce} local time."
         res = trigger_disruption(
             sim_state,
             rb,

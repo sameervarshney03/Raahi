@@ -598,7 +598,7 @@ export default function OrdersPage() {
               <div className="flex flex-col sm:flex-row items-center justify-center gap-3 text-xs text-slate-600">
                 <FileSpreadsheet className="h-5 w-5 text-teal-700 shrink-0" />
                 <span>
-                  Drag and drop a Bengaluru dispatch `.csv` file here, or{" "}
+                  Drag and drop a dispatch `.csv` file here, or{" "}
                   <button
                     type="button"
                     onClick={() => fileRef.current?.click()}
@@ -1061,7 +1061,7 @@ export default function OrdersPage() {
                     <th className="px-3 py-2 text-left">Order</th>
                     <th className="px-3 py-2 text-left">Gate</th>
                     <th className="px-3 py-2 text-right">Wt (g)</th>
-                    <th className="px-3 py-2 text-left">Promise (IST)</th>
+                    <th className="px-3 py-2 text-left">Promise (local time)</th>
                     <th className="px-3 py-2 text-left">Payment</th>
                     <th className="px-3 py-2 text-left">Rider / ETA</th>
                     <th className="px-3 py-2 text-right">Risk</th>
@@ -1161,11 +1161,11 @@ export default function OrdersPage() {
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-100">
                   <dt className="text-slate-500">Promised Window</dt>
-                  <dd>{selectedOrder.window_start_ist}–{selectedOrder.window_end_ist} IST</dd>
+                  <dd>{selectedOrder.window_start_ist}–{selectedOrder.window_end_ist} local time</dd>
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-100">
                   <dt className="text-slate-500">Effective Window</dt>
-                  <dd>{selectedOrder.effective_start_ist}–{selectedOrder.effective_end_ist} IST</dd>
+                  <dd>{selectedOrder.effective_start_ist}–{selectedOrder.effective_end_ist} local time</dd>
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-100">
                   <dt className="text-slate-500">Address Quality</dt>
@@ -1185,7 +1185,7 @@ export default function OrdersPage() {
                   <dt className="text-slate-500">Assigned Stop</dt>
                   <dd>
                     {selectedOrder.assigned_rider ?? "Unassigned"} ·{" "}
-                    {selectedOrder.assigned_visit_id ?? "—"} ({selectedOrder.eta_ist ?? "—"} IST)
+                    {selectedOrder.assigned_visit_id ?? "—"} ({selectedOrder.eta_ist ?? "—"} local time)
                   </dd>
                 </div>
                 <div className="flex justify-between py-1">

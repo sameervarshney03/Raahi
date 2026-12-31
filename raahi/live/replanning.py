@@ -913,7 +913,7 @@ def evaluate_disruption_and_propose(
                    for route in b_routes if state.rider_states[route.rider_id].available for st in route.stops):
             b_unassigned.append(UnassignedRecord(oid, order_map[oid].entrance_id,
                 "availability_requires_replan", "Updated customer availability requires a feasible new visit."))
-    
+
     b_unassigned = _complete_unassigned_records(state, b_routes, b_unassigned, retry_order)
     b_penalty_retry_rs = len(b_unassigned) * settings.retry_cost_rs
 
@@ -1116,7 +1116,7 @@ def evaluate_disruption_and_propose(
                                 reason_code="no_feasible_insertion",
                                 detail=(
                                     f"No active rider has sufficient capacity/shift margin before "
-                                    f"{seconds_to_ist(sub_vg.effective_window_end_s)} IST."
+                                    f"{seconds_to_ist(sub_vg.effective_window_end_s)} local time."
                                 ),
                             )
                         )
@@ -1129,7 +1129,7 @@ def evaluate_disruption_and_propose(
                         reason_code="no_feasible_insertion",
                         detail=(
                             f"No active rider has sufficient capacity/shift margin before "
-                            f"{seconds_to_ist(vg.effective_window_end_s)} IST."
+                            f"{seconds_to_ist(vg.effective_window_end_s)} local time."
                         ),
                     )
                 )
@@ -1304,7 +1304,7 @@ def evaluate_disruption_and_propose(
         "constraints_considered": [
             f"Completed orders frozen ({sum(1 for o in state.order_states.values() if o.status == 'delivered')})",
             f"Rider capacity <= {settings.rider_capacity_g} g (incl. cancelled ballast)",
-            f"Shift end <= {seconds_to_ist(settings.shift_end_s)} IST",
+            f"Shift end <= {seconds_to_ist(settings.shift_end_s)} local time",
             "Customer effective windows & ongoing service commitments",
             "Physical parcel ownership & handover stops" if handover_req else "Existing rider parcel ownership",
         ],

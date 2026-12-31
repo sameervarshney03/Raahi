@@ -179,7 +179,7 @@ export default function RiderViewPage() {
                 #{currentStop.sequence} · Gate {currentStop.entrance_id}
               </div>
               <div className="text-xs text-slate-600">
-                ETA {currentStop.service_start_ist}–{currentStop.service_end_ist} IST ·{" "}
+                ETA {currentStop.service_start_ist}–{currentStop.service_end_ist} local time ·{" "}
                 {currentStop.order_ids.length} parcel(s)
               </div>
             </div>
@@ -198,13 +198,13 @@ export default function RiderViewPage() {
                 #{nextStop.sequence} · Gate {nextStop.entrance_id}
               </div>
               <div className="text-xs text-slate-600">
-                ETA {nextStop.service_start_ist}–{nextStop.service_end_ist} IST ·{" "}
+                ETA {nextStop.service_start_ist}–{nextStop.service_end_ist} local time ·{" "}
                 {nextStop.order_ids.length} parcel(s)
               </div>
             </div>
           ) : (
             <div className="mt-1 text-xs text-slate-500">
-              Return to depot by {activeRider?.return_ist ?? "18:00"} IST.
+              Return to depot by {activeRider?.return_ist ?? "18:00"} local time.
             </div>
           )}
         </Card>
@@ -231,7 +231,7 @@ export default function RiderViewPage() {
               </div>
               <span className="text-xs text-slate-600 flex items-center gap-1">
                 <Clock className="h-3.5 w-3.5 text-slate-400" />
-                {stop.service_start_ist}–{stop.service_end_ist} IST
+                {stop.service_start_ist}–{stop.service_end_ist} local time
               </span>
             </CardHeader>
             <CardContent className="p-3 space-y-2.5">

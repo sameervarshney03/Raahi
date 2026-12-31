@@ -48,7 +48,7 @@ function RiderManifest({ session, signOut }: { session: PrivateSession; signOut:
     {!query.isError && manifest && (!rider || !rider.stops.length) && <p>No assigned stops in the current plan.</p>}
     {!query.isError && rider?.stops.map(stop => <Card key={stop.visit_id}><CardContent>
       <h2 className="font-semibold">Stop {stop.sequence} · {stop.entrance_id}</h2>
-      <p className="text-sm text-slate-500">{stop.service_start_ist}–{stop.service_end_ist} IST</p>
+      <p className="text-sm text-slate-500">{stop.service_start_ist}–{stop.service_end_ist} local time</p>
       {stop.parcels.map(parcel => {
         const closed = parcel.delivery_status === "delivered" || parcel.attempts.length >= 2;
         return <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3" key={parcel.order_id}>

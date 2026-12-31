@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useHealth, useInvalidateAllRaahi, useScenarios } from "@/hooks/useRaahi";
+import { useQuery } from "@tanstack/react-query";
+import { useRefreshBatchRaahi } from "@/hooks/useRaahi";
 import { API_BASE, api } from "@/lib/api";
 import { Badge, Button } from "@/components/ui/primitives";
 
@@ -49,6 +51,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { data: health, isError: apiError, isPending: healthPending, isFetching: healthFetching, error: healthError, refetch: retryHealth } = useHealth();
   const { data: scenarios } = useScenarios();
   const invalidate = useInvalidateAllRaahi();
+  const refreshBatch = useRefreshBatchRaahi();
+  const {data: regionList} = useQuery({queryKey: ["regions"], queryFn: api.regions, enabled: !!health});
+  const [regionError, setRegionError] = useState("");
+  const [switching, setSwitching] = useState(false);
+  const activeRegion = health?.region?.id ?? "bengaluru";
+  const switchRegion = async (id: string) => {
+    if (id === activeRegion || switching) return;
+    if (!window.confirm("Load a new planning scenario? Current unsaved changes will not carry over.")) return;
+    setSwitching(true);
+    setRegionError("");
+    try {
+      await api.loadRegion(id);
+      await refreshBatch();
+    } catch (err) {
+      setRegionError(err instanceof Error ? err.message : "Unable to load regional scenario.");
+    } finally { setSwitching(false); }
+  };
 
   useEffect(() => {
     const checkAfterFailure = () => { if (!healthFetching) void retryHealth(); };
@@ -72,12 +91,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const isCustomDataset =
     health?.dataset_kind === "custom" || scenarios?.active_meta.source_label === "csv_upload";
+  const city = health?.region?.city ?? "Bengaluru";
+  const tz = health?.region?.timezone ?? "Asia/Kolkata";
+  const origin = isCustomDataset ? "Custom CSV" : health?.region?.kind === "amazon_augmented" ? "Amazon augmented" : "Synthetic";
   const activeOrderCount = health?.order_count;
-  const datasetBadgeText = activeOrderCount == null ? "Loading dataset..." : isCustomDataset
-    ? `Custom Dataset · ${activeOrderCount} orders · IST`
-    : `Synthetic Data · ${activeOrderCount} orders · IST`;
+  const datasetBadgeText = activeOrderCount == null ? "Loading dataset..." : `${origin} · ${activeOrderCount} orders · ${tz}`;
 
-  const visibleItems = NAV_ITEMS.filter(item => item.href !== "/gps/dispatcher" || health?.gps_available);
+  const visibleItems = NAV_ITEMS.filter(item => item.href !== "/gps/dispatcher" || (health?.gps_available && isCustomDataset));
   const renderNavigation = (mobile = false) => {
     const renderLink = (item: typeof NAV_ITEMS[number]) => {
       const active = pathname === item.href;
@@ -113,7 +133,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div>
             <div className="text-sm font-semibold tracking-tight text-white">Raahi Dispatch</div>
             <div className="text-[11px] text-slate-400">
-              {isCustomDataset ? "Bengaluru Hub · Custom CSV" : "Bengaluru Hub · Synthetic"}
+              {city} · {origin}
             </div>
           </div>
         </div>
@@ -143,8 +163,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
           <div className="text-[11px] text-slate-500 pt-1">
             {isCustomDataset
-              ? "All metrics in INR & IST. Temporary session CSV."
-              : "Demo orders | INR & IST."}
+              ? "INR assumptions; local schedule. Temporary session CSV."
+              : "Simulation costs in INR; schedule in local time."}
           </div>
         </div>
       </aside>
@@ -190,7 +210,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-sm font-semibold text-slate-900 truncate">
-                  {scenarios?.active_meta.batch_name ?? "HSR Layout Hub"}
+                  {scenarios?.active_meta.batch_name ?? "Dispatch hub"}
                 </span>
                 <Badge
                   variant={isCustomDataset ? "amber" : "teal"}
@@ -217,6 +237,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <label className="text-xs font-medium text-slate-700">
+              Scenario
+              <select aria-label="Planning scenario" value={activeRegion} disabled={switching || busy || !regionList}
+                onChange={e => void switchRegion(e.target.value)}
+                className="ml-1 max-w-[120px] sm:max-w-40 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs">
+                {(regionList?.regions ?? [{id: activeRegion, city, available: true}]).map(r =>
+                  <option key={r.id} value={r.id} disabled={!r.available}>{r.city}{!r.available ? " (data not configured)" : ""}</option>)}
+              </select>
+            </label>
             {scenarios?.stale_plans && (
               <Button
                 size="sm"
@@ -247,6 +276,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </a>
           </div>
         </header>
+        {regionError && <div role="alert" className="bg-red-50 p-3 text-sm text-red-800">{regionError}</div>}
+        {switching && <div role="status" className="bg-teal-50 p-3 text-sm text-teal-900">Optimising the selected regional scenario. Please wait…</div>}
+        {health?.region?.notice && <div className="border-b bg-amber-50 px-4 py-2 text-xs text-amber-900">{health.region.notice} Schedule timezone: {tz}.</div>}
 
         {(healthPending || apiError) && (
           <div className="mx-4 lg:mx-6 mt-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center gap-2">
@@ -271,7 +303,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
 
         <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto">
-          {children}
+          {switching ? <p className="text-sm text-slate-600">Loading scenario…</p> : <React.Fragment key={health?.active_batch_id}>{children}</React.Fragment>}
         </main>
         <footer className="border-t border-slate-200 bg-white px-4 py-5 lg:px-6 text-slate-500">
           <div className="mx-auto max-w-[1440px] flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between text-xs">

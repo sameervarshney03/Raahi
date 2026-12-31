@@ -73,7 +73,7 @@ export default function FailurePredictionPage() {
       const res = await api.confirmAvailability(activeOid, confStart, confEnd);
       setMsg({
         type: "ok",
-        text: `Confirmed ${res.order_id} (${res.confirmed_start_ist}–${res.confirmed_end_ist} IST) & saved snapshot v${res.version_num}.`,
+        text: `Confirmed ${res.order_id} (${res.confirmed_start_ist}–${res.confirmed_end_ist} local time) & saved snapshot v${res.version_num}.`,
       });
       setDraft(null);
       await invalidate();
@@ -182,8 +182,8 @@ export default function FailurePredictionPage() {
               </div>
               {parcel && <div className="rounded-md bg-slate-50 p-3 text-xs space-y-1">
                 <strong>{parcel.confirmed ? "Previously confirmed" : ready ? "Check availability before replanning" : "Manual confirmation"}</strong>
-                <p>Promised {promised} IST. {candidate?.fit_reason}</p>
-                {ready && <p>Suggested {suggested} IST. Estimated failure risk drops by {((candidate.current_prob - candidate.suggested_prob) * 100).toFixed(1)} percentage points.</p>}
+                <p>Promised {promised} local time. {candidate?.fit_reason}</p>
+                {ready && <p>Suggested {suggested} local time. Estimated failure risk drops by {((candidate.current_prob - candidate.suggested_prob) * 100).toFixed(1)} percentage points.</p>}
                 {!ready && !parcel.confirmed && <p>Enter the time agreed with the customer. No alternative has been preselected.</p>}
                 <details><summary className="cursor-pointer text-teal-800">Risk by delivery time</summary><div className="mt-2 grid grid-cols-3 gap-1">{Object.entries(parcel.slot_probs).map(([slot, prob]) => <div key={slot} className="rounded bg-white p-2"><span className="capitalize">{slot}</span><strong className="block">{(prob * 100).toFixed(1)}%</strong></div>)}</div></details>
                 {parcel.payment.toLowerCase() === "cod" && <p>Confirm that payment will be ready on arrival.</p>}
@@ -191,7 +191,7 @@ export default function FailurePredictionPage() {
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">
-                    Confirmed Start (IST)
+                    Confirmed Start (local time)
                   </label>
                   <input
                     type="text"
@@ -203,7 +203,7 @@ export default function FailurePredictionPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">
-                    Confirmed End (IST)
+                    Confirmed End (local time)
                   </label>
                   <input
                     type="text"
@@ -308,7 +308,7 @@ export default function FailurePredictionPage() {
                           {!!q.alternatives?.length && <details className="mt-1">
                             <summary className="cursor-pointer text-blue-800">Compare lower-risk slots</summary>
                             {q.alternatives.map(option => <div key={option.slot} className="mt-2 border-t pt-1">
-                              <strong>{option.window} IST · {(option.probability * 100).toFixed(1)}% risk</strong>
+                              <strong>{option.window} local time · {(option.probability * 100).toFixed(1)}% risk</strong>
                               <p>{option.reason}</p>
                             </div>)}
                           </details>}

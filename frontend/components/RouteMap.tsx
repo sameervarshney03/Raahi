@@ -362,7 +362,7 @@ function WebGLRouteMap({
             riderId: rider.rider_id,
             sequence: stop.sequence,
             entranceId: stop.entrance_id,
-            eta: `${stop.service_start_ist}–${stop.service_end_ist} IST`,
+            eta: `${stop.service_start_ist}–${stop.service_end_ist} local time`,
             orders: stop.order_ids,
             weightG: stop.visit_weight_g,
             entrySavedMin: stop.entry_time_saved_min,
@@ -543,7 +543,7 @@ function WebGLRouteMap({
           riderId: st.rider_id,
           sequence: st.sequence,
           entranceId: st.entrance_id,
-          eta: `${st.eta_ist}–${st.service_end_ist} IST`,
+          eta: `${st.eta_ist}–${st.service_end_ist} local time`,
           orders: st.order_ids,
           weightG: st.weight_g,
           markerState: st.marker_state,
@@ -1027,7 +1027,7 @@ function WebGLRouteMap({
               Rem. Dist: <b>{activeLiveRider.remaining_distance_km} km</b>
             </div>
             <div>
-              Return ETA: <b>{activeLiveRider.expected_return_ist} IST</b>
+              Return ETA: <b>{activeLiveRider.expected_return_ist} local time</b>
             </div>
           </div>
           <div className="mt-1 text-slate-700 truncate">
