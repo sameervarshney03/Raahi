@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import math
 
+from raahi.config import is_public_demo
+
 
 def _numeric(x):
     return type(x) in (int,float) and math.isfinite(x)
@@ -43,13 +45,14 @@ def _validate(report):
 
 def amazon_routing_evidence():
     directory=os.getenv("RAAHI_AMAZON_ROUTING_DIR")
-    if not directory or os.getenv("RAAHI_PUBLIC_DEMO","0")=="1":
+    if not directory or is_public_demo():
         return {"available":False,"reason":"Local Phase 5 routing benchmark not configured."}
     try:
         path=Path(directory)/"amazon_routing_evaluation.json"
         if path.stat().st_size>2_000_000:
             raise ValueError("Report too large.")
         report=json.loads(path.read_text(encoding="utf8"))
+        json.dumps(report, allow_nan=False)
         return {"available":True,"evaluation":_validate(report)}
     except (OSError,ValueError,TypeError,KeyError,AttributeError):
         return {"available":False,"reason":"Local routing evidence is missing or invalid."}

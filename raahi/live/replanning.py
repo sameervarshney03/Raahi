@@ -88,7 +88,8 @@ def _extend_matrix_with_virtual_nodes(
             affected = {
                 i for i in range(total_n)
                 if _location_matches_area(
-                    new_ids[aliases.get(i, i)], *new_coords[new_ids[i]], area
+                    new_ids[aliases.get(i, i)], *new_coords[new_ids[i]], area,
+                    strict=bool(zone.get("exact_location")),
                 )
             }
             traffic_zones.append((affected, max(1.0, float(zone.get("multiplier", 1.5)))))

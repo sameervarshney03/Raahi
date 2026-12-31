@@ -14,7 +14,7 @@ export function AmazonEvaluationPanel() {
   const evaluation = data?.evaluation;
   if (isLoading) return <p className="text-xs text-slate-500">Loading Amazon evaluation…</p>;
   if (isError) return <Card className="p-3"><p className="text-xs text-red-700">Amazon evaluation could not be loaded.</p></Card>;
-  if (!evaluation) return <Card className="p-3"><p className="text-xs text-slate-500">Amazon research evaluation is not configured in this workspace. Synthetic benchmarks below are independent.</p></Card>;
+  if (!evaluation?.test?.selected_model) return <Card className="p-3"><p className="text-xs text-slate-500">Amazon research evaluation is not configured in this workspace. Synthetic benchmarks below are independent.</p></Card>;
   const t = evaluation.test;
   const review = t.selected_model.review;
   const models = [

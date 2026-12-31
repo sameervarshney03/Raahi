@@ -101,3 +101,30 @@ the session was blocked again by unrelated, unspecified Visual Studio telemetry.
 No telemetry was authorized. Interactive frontend workflows, production
 deployment and real concurrent load remain unverified. This does not
 indicate an observed frontend application bug. Phase 10 has not started.
+
+
+## Pre-merge defect fixes (2026-12-31)
+
+- Preserve exact regional traffic matching when constructing virtual rider edges.
+  A congestion zone at E1 no longer changes fresh edges to E10; alias edges
+  and existing scaled edges are not multiplied twice.
+- Centralize interpretation of RAAHI_PUBLIC_DEMO across API, routing, and
+  research loaders; whitespace cannot enable restricted fixtures or evidence.
+- Validate Phase 4 report structure, numeric ranges and finite JSON before
+  serving; reject malformed reports as unavailable. Make cohort selection safe
+  for a malformed legacy response. Existing research artifacts remain compatible.
+- Save initial snapshot, batch rows and active pointer within one SQLite
+  transaction for regional and original Bengaluru loads. An injected snapshot
+  insert failure now returns 503 and rolls back the entire new batch.
+
+Verification after the fixes: 13 newly added backend regressions and 91
+existing targeted backend cases passed (104 distinct targeted cases across
+separate runs). One existing OSRM-mock test initially rejected the offline
+configuration and then passed in the public-mode network-mocked harness;
+no real OSRM request was made. Four frontend analytics tests and TypeScript
+passed. Existing Phase 4/5 artifacts validated, with 774 sample scores intact.
+Two-region smoke (original Bengaluru and Austin) passed regional API, plan
+conservation, costs, capacity, stale/invalid controls and traffic checks.
+The earlier 195/195 suite was verified before these fixes; no fresh complete
+post-fix suite, browser walkthrough, production build or production deployment
+is claimed. No redeployment or Phase 10/Priority 2 work.

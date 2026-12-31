@@ -42,3 +42,9 @@ test("export contains only allowlisted aggregate fields and correct missing coho
   assert.equal(zero.routing.methods,null);
   assert.equal(zero.routing.reduction_vs_recorded_pct,null);
 });
+
+
+test("malformed legacy risk response does not crash the cohort selector",()=>{
+  assert.equal(selectResearchCohort("",{test:null,by_city:null},undefined).risk,undefined);
+  assert.equal(selectResearchCohort("Austin",{test:null,by_city:null},undefined).risk,undefined);
+});

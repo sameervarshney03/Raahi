@@ -301,11 +301,11 @@ class RaahiService:
             bid = batch_id or f"BATCH_{uuid.uuid4().hex[:8].upper()}"
             settings = ScenarioSettings(
                 solver_seed=seed,
-                routing_provider="osrm" if os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1" and fixture == "demo60" and seed == 42 and order_count == 60 else "offline_haversine",
+                routing_provider="osrm" if is_public_demo() and fixture == "demo60" and seed == 42 and order_count == 60 else "offline_haversine",
             )
             bundled = (
                 _bundled_demo_plan_payloads()
-                if os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1"
+                if is_public_demo()
                 and os.getenv("RAAHI_BUILD_ASSETS", "0") != "1"
                 and fixture == "demo60" and seed == 42 and order_count == 60
                 else None
@@ -314,15 +314,8 @@ class RaahiService:
                 plans = {key: deserialize_plan(value) for key, value in bundled.items()}
             else:
                 plans, _, _ = self._compute_all_plans(orders, settings, contact_count=0)
-            self.storage.save_batch(bid, bname, orders, settings, source_label=src, set_active=True)
-            self.storage.save_plan_snapshot(
-                batch_id=bid,
-                trigger_reason=f"Loaded {bname}",
-                settings=settings,
-                orders=orders,
-                plans=plans,
-                contact_count=0,
-            )
+            self.storage.save_planned_batch(bid, bname, orders, settings, src, plans,
+                                            trigger_reason=f"Loaded {bname}")
             self._active_sim = None
             return bid
 
@@ -336,9 +329,8 @@ class RaahiService:
             # Compute before changing the active batch; malformed input or solver failure preserves it.
             plans, _, _ = self._compute_all_plans(orders, settings, contact_count=0)
             bid = f"REGION_{uuid.uuid4().hex[:8].upper()}"
-            self.storage.save_batch(bid, name, orders, settings, source_label=f"region_{key}", set_active=True)
-            self.storage.save_plan_snapshot(batch_id=bid, trigger_reason=f"Loaded {name}",
-                settings=settings, orders=orders, plans=plans, contact_count=0)
+            self.storage.save_planned_batch(bid, name, orders, settings, f"region_{key}", plans,
+                                            trigger_reason=f"Loaded {name}")
             self._active_sim = None
             return bid
 
@@ -527,7 +519,7 @@ class RaahiService:
         if clear_prev:
             updates["failure_prevalence_target"] = None
         new_s = replace(base, **updates)
-        if os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1":
+        if is_public_demo():
             from raahi.travel import validate_public_routing_settings
 
             validate_public_routing_settings(new_s)
@@ -626,7 +618,7 @@ class RaahiService:
                 if existing and existing["status"] in ("queued", "running"):
                     return {**existing, "deduplicated": True}
 
-            if os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1" and len(self._active_job_keys) >= 2:
+            if is_public_demo() and len(self._active_job_keys) >= 2:
                 raise RuntimeError("Public demo optimisation queue is full.")
 
             job_id = f"JOB_{uuid.uuid4().hex[:10].upper()}"

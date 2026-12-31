@@ -6,7 +6,7 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, fields
 from pathlib import Path
 from typing import Any, Iterator
@@ -172,12 +172,13 @@ class RaahiStorage:
         settings: ScenarioSettings,
         source_label: str = "demo",
         set_active: bool = True,
+        *, _connection: sqlite3.Connection | None = None,
     ) -> None:
         """Persist a batch and its orders idempotently in a single transaction."""
         if not orders:
             raise ValueError("Cannot persist an empty batch.")
         planning_date = orders[0].date
-        with self._tx() as conn:
+        with (self._tx() if _connection is None else nullcontext(_connection)) as conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO batches (batch_id, batch_name, planning_date, source_label, settings_json, created_at_ist)
@@ -338,6 +339,7 @@ class RaahiStorage:
         orders: list[Order],
         plans: dict[str, PlanResult],
         contact_count: int,
+        *, _connection: sqlite3.Connection | None = None,
     ) -> tuple[str, int]:
         """Save a versioned immutable plan snapshot and return (snapshot_id, version_num)."""
         snapshot_id = f"SNAP_{uuid.uuid4().hex[:10]}"
@@ -348,7 +350,7 @@ class RaahiStorage:
         }
         serialized_plans = {name: _serialize_plan(plan) for name, plan in plans.items()}
 
-        with self._tx() as conn:
+        with (self._tx() if _connection is None else nullcontext(_connection)) as conn:
             row = conn.execute(
                 "SELECT COALESCE(MAX(version_num), 0) AS max_v FROM plan_snapshots WHERE batch_id = ?",
                 (batch_id,),
@@ -374,6 +376,18 @@ class RaahiStorage:
                 ),
             )
         return snapshot_id, next_ver
+
+    def save_planned_batch(
+        self, batch_id: str, batch_name: str, orders: list[Order],
+        settings: ScenarioSettings, source_label: str, plans: dict[str, PlanResult],
+        trigger_reason: str, contact_count: int = 0,
+    ) -> tuple[str, int]:
+        """Commit batch, initial plan snapshot and active pointer together or not at all."""
+        with self._tx() as conn:
+            self.save_batch(batch_id, batch_name, orders, settings, source_label,
+                            set_active=True, _connection=conn)
+            return self.save_plan_snapshot(batch_id, trigger_reason, settings, orders,
+                                           plans, contact_count, _connection=conn)
 
     def list_snapshots(self, batch_id: str) -> list[dict[str, Any]]:
         with self._tx() as conn:
@@ -510,6 +524,7 @@ class RaahiStorage:
         speed: int,
         state_payload: dict[str, Any],
         set_active: bool = True,
+        *, _connection: sqlite3.Connection | None = None,
     ) -> None:
         with self._tx() as conn:
             conn.execute(

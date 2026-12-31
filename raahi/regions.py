@@ -10,6 +10,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from raahi.inputs import parse_orders_csv_text
+from raahi.config import is_public_demo
 from raahi.models import ScenarioSettings
 
 REGIONS = {
@@ -27,7 +28,7 @@ AMAZON_NOTICE = (
 
 
 def _root() -> Path | None:
-    if os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1":
+    if is_public_demo():
         return None
     value = os.getenv("RAAHI_REGIONAL_DATA_DIR")
     return Path(value).resolve() if value else None

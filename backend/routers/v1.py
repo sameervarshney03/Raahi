@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import math
+import sqlite3
 from dataclasses import asdict
 from datetime import datetime
 from typing import Any
@@ -145,11 +145,13 @@ def list_regions() -> dict[str, Any]:
 def load_region(region_id: str, svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
     try:
         bid = svc.load_region(region_id)
-        ctx = svc.get_active_context(batch_id=bid)
-        return {"batch_id": bid, "order_count": len(ctx["orders"]),
-                "region": region_metadata(ctx["settings"])}
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(status_code=503, detail="Unable to save the new scenario. Please retry.") from exc
+    ctx = svc.get_active_context(batch_id=bid)
+    return {"batch_id": bid, "order_count": len(ctx["orders"]),
+            "region": region_metadata(ctx["settings"])}
 
 
 @router.post("/demo/load")
@@ -464,7 +466,7 @@ def update_scenario_settings(
 @router.post("/optimise")
 def optimise_routes(req: OptimiseRequest, svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
     try:
-        if os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1" and req.sync:
+        if is_public_demo() and req.sync:
             raise HTTPException(status_code=400, detail="Synchronous optimisation is disabled on the public demo.")
         return svc.start_optimisation_job(sync=req.sync, allow_parcel_split=req.allow_parcel_split)
     except KeyError as exc:

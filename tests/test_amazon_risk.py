@@ -39,9 +39,16 @@ def test_temporal_boundaries():
 
 
 def _write_artifacts(tmp_path, orders, eligible=True):
-    report={"schema_version":1,"model_version":"test-model", "split_counts":{},"test":{},"by_city":{},
+    # Valid but entirely fabricated research metadata for testing the schema gate.
+    metric = {"n": 3, "failures": 1, "prevalence": 1/3, "average_precision": .6,
+              "roc_auc": .7, "brier": .2, "log_loss": .5, "mean_score": .3}
+    report={"schema_version":1,"model_version":"test-model", "dataset":"fictional test",
+            "selected_model":"test", "source_candidate_count":3,"source_failures":1,
+            "split_counts":{},"test":{k:metric for k in ("global_prior","city_prior","selected_model")},
+            "by_city":{"Austin":{"model":metric,"city_prior":metric}},
             "threshold":.02,"screening_status":"research_only" if eligible else "benchmark_only",
-            "screening_eligible":eligible,"notes":[]}
+            "screening_eligible":eligible,"notes":[],"calibration_bands":[],
+            "sensitivity":{"excluded_metadata_conflicts":0,"holdout_conflicts":0,"holdout_with_conflicts":metric}}
     (tmp_path/"amazon_risk_evaluation.json").write_text(json.dumps(report),encoding="utf8")
     side={"schema_version":1,"model_version":"test-model","samples":{"Austin":{
         "date":orders[0].date,"split":"test","total":len(orders),

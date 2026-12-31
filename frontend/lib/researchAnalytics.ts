@@ -13,9 +13,9 @@ export const ASSUMPTION_LIMITS = {
  * never fall back to all-city data, including a city missing Phase 5 routes. */
 export function selectResearchCohort(city: string, risk?: AmazonRiskEvidence["evaluation"], routing?: AmazonRoutingEvidence["evaluation"]) {
   return {
-    risk: city === "" ? risk?.test.selected_model : risk?.by_city[city]?.model,
-    cityPrior: city === "" ? risk?.test.city_prior : risk?.by_city[city]?.city_prior,
-    globalPrior: city === "" ? risk?.test.global_prior : undefined,
+    risk: city === "" ? risk?.test?.selected_model : risk?.by_city?.[city]?.model,
+    cityPrior: city === "" ? risk?.test?.city_prior : risk?.by_city?.[city]?.city_prior,
+    globalPrior: city === "" ? risk?.test?.global_prior : undefined,
     routing: city === "" ? routing?.overall : routing?.by_city[city],
   };
 }

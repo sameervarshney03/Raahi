@@ -10,6 +10,8 @@ import math
 import os
 from pathlib import Path
 
+from raahi.config import is_public_demo
+from raahi.amazon_evidence_schema import AmazonRiskReport
 from raahi.models import Order, ScenarioSettings
 from raahi.regions import REGIONS
 
@@ -20,6 +22,8 @@ def _read_json(path: Path):
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or data.get("schema_version") != 1:
         raise ValueError("Invalid evidence schema.")
+    # The JSON parser accepts NaN and infinity by default; the API cannot serialize them.
+    json.dumps(data, allow_nan=False)
     return data
 
 
@@ -28,14 +32,14 @@ def amazon_evidence(settings: ScenarioSettings, orders: list[Order], batch_id: s
     unavailable = {"available": False, "batch_id": batch_id, "region": settings.region_id,
                    "reason": "Configure the trusted local Phase 4 evidence directory."}
     directory = os.getenv("RAAHI_AMAZON_RISK_DIR")
-    if not directory or os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1":
+    if not directory or is_public_demo():
         return unavailable
     root = Path(directory)
     try:
         report = _read_json(root / "amazon_risk_evaluation.json")
-        if not isinstance(report.get("model_version"), str) or not all(k in report for k in
-                ("split_counts","test","by_city","threshold","screening_status","notes","screening_eligible")):
-            raise ValueError("Incomplete evidence.")
+        AmazonRiskReport.model_validate(report)
+        if report["screening_eligible"] != (report["screening_status"] == "research_only"):
+            raise ValueError("Inconsistent screening status.")
     except (OSError, ValueError, TypeError):
         return {**unavailable, "reason": "Local Amazon evaluation is missing or invalid."}
     result = {"available": True, "batch_id": batch_id, "region": settings.region_id,
