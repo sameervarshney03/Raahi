@@ -79,3 +79,25 @@ or coordinates are included. No raw private data is committed.
   export, and other primary workflows in an actual browser.
 - Run concurrent load/production deployment checks if production claims are
   needed. Existing measured timing is a local regression benchmark only.
+
+## Follow-up public regression verification (2026-12-31)
+
+All twelve previously unconfirmed cases now pass in isolated public mode:
+1 OSRM allowlist test, 3 public/configurable API tests, and 8 public CSV
+regressions. This brings cumulative distinct Python coverage to 195/195;
+not a single uninterrupted full-suite run. No application code changes
+were needed for these tests. Pytest plugin autoload was disabled, HTTPX
+real network transport was mocked, and the follow-up process restricted
+Python socket connections to loopback (required by Windows asyncio).
+
+To reproduce public tests from the project root with local dependencies:
+
+    python -m scripts.run_public_qa_isolated -q tests/test_csv_upload_public_demo.py tests/test_public_deployment.py tests/test_configurable_demo.py
+
+The local backend restarted and returned HTTP 200 for all four startup
+preflight endpoints (health, regions, risk evidence, routing evidence).
+Next dev reported ready but the browser connection reset during compilation;
+the session was blocked again by unrelated, unspecified Visual Studio telemetry.
+No telemetry was authorized. Interactive frontend workflows, production
+deployment and real concurrent load remain unverified. This does not
+indicate an observed frontend application bug. Phase 10 has not started.
