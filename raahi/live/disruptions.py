@@ -28,10 +28,12 @@ from raahi.storage import _serialize_plan, deserialize_plan
 from raahi.travel import UNREACHABLE_SENTINEL, haversine_metres
 
 
-def _location_matches_area(loc_id: str, lat: float, lon: float, area: str) -> bool:
+def _location_matches_area(loc_id: str, lat: float, lon: float, area: str, *, strict: bool = False) -> bool:
     a = area.strip().lower()
     if a in ("", "all", "all_hub", "bengaluru_hub"):
         return True
+    if strict:
+        return a == loc_id.lower()
     if a in loc_id.lower():
         return True
     # Geographic synthetic sectors around HSR Layout Hub (12.9116, 77.6389)
@@ -65,7 +67,7 @@ def apply_matrix_perturbations(
         area = str(tz.get("area", "all"))
         mult = max(1.0, float(tz.get("multiplier", 1.5)))
         for i, lid in enumerate(base_matrix.location_ids):
-            if _location_matches_area(lid, *base_matrix.coords[lid], area):
+            if _location_matches_area(lid, *base_matrix.coords[lid], area, strict=bool(tz.get("exact_location"))):
                 node_multipliers[i] = max(node_multipliers[i], mult)
     for i in range(n):
         for j in range(n):
@@ -305,8 +307,9 @@ def _apply_disruption(
             summary = f"Customer {oid} requested availability shift to {window}."
 
     elif event_type == "traffic_congestion":
-        area = str(params.get("area", "HSR" if state.settings.timezone == "Asia/Kolkata" else "all")).strip()
-        if state.settings.timezone != "Asia/Kolkata" and area.lower() not in ("all", "all_hub") and area not in state.base_matrix.coords:
+        area = str(params.get("area", "HSR" if state.settings.region_id == "bengaluru" else "all")).strip()
+        regional = state.settings.region_id != "bengaluru"
+        if regional and area.lower() not in ("all", "all_hub") and area not in state.base_matrix.coords:
             raise ValueError("Use all locations or an existing location ID for regional traffic.")
         multiplier = float(params.get("multiplier", 1.6))
         duration_min = int(params.get("duration_min", 60))
@@ -316,7 +319,7 @@ def _apply_disruption(
             raise ValueError("Duration must be between 5 and 480 minutes.")
 
         if not area or not any(
-            _location_matches_area(lid, *state.base_matrix.coords[lid], area)
+            _location_matches_area(lid, *state.base_matrix.coords[lid], area, strict=regional)
             for lid in state.base_matrix.location_ids
         ):
             raise ValueError("Traffic area must match at least one scenario location.")
@@ -324,6 +327,7 @@ def _apply_disruption(
         state.traffic_multipliers.append(
             {
                 "area": area,
+                "exact_location": regional,
                 "source": "dispatcher_simulation",
                 "multiplier": multiplier,
                 "duration_min": duration_min,
@@ -424,6 +428,8 @@ def _apply_disruption(
         lon = float(params.get("lon", state.settings.depot_lon))
         if not math.isfinite(lat) or not math.isfinite(lon) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
             raise ValueError("Urgent order coordinates must be finite, valid latitude and longitude.")
+        if settings.region_id != "bengaluru" and (abs(lat - settings.depot_lat) > 2 or abs(lon - settings.depot_lon) > 2):
+            raise ValueError("Urgent order coordinates must be inside the active regional service area.")
         if ent_id == settings.depot_id or ent_id.startswith(("CUR_", "HANDOVER_")):
             raise ValueError("Urgent order entrance ID is reserved for routing infrastructure.")
         if ent_id in state.base_matrix.coords:

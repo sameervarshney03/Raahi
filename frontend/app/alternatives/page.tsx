@@ -24,7 +24,7 @@ function usePreview<T>(execute:()=>Promise<T>){
   return {result,busy,error,submit,clear:()=>setResult(null)};
 }
 function Collection({scenarios,orders}:{scenarios:ScenariosResponse;orders:OrderItem[]}){
-  const [values,setValues]=useState<Record<string,string>>({point_lat:String(scenarios.snapshot_settings.depot_lat),point_lon:String(scenarios.snapshot_settings.depot_lon),open:"09:00",close:"18:00",max_distance_m:"700",capacity_parcels:"10",capacity_weight_g:"15000"});
+  const [values,setValues]=useState<Record<string,string>>({point_lat:String(scenarios.snapshot_settings.depot_lat),point_lon:String(scenarios.snapshot_settings.depot_lon),open:localClock(scenarios.snapshot_settings.shift_start_s),close:localClock(scenarios.snapshot_settings.shift_end_s),max_distance_m:"700",capacity_parcels:"10",capacity_weight_g:"15000"});
   const [selected,setSelected]=useState<string[]>([]);
   const candidates=orders.filter(o=>o.payment==="prepaid"&&o.delivery_status==="pending").map(o=>({o,d:distance(Number(values.point_lat),Number(values.point_lon),o)})).sort((a,b)=>a.d-b.d);
   const nearby=candidates.filter(c=>c.d<=Number(values.max_distance_m));
@@ -124,6 +124,8 @@ function Balance({scenarios}:{scenarios:ScenariosResponse}){
     <p className="text-xs text-slate-500">{result.note}</p>
   </CardContent></Card>}</div>;
 }
+function localClock(seconds:number) { return String(Math.floor(seconds/3600)).padStart(2,"0")+":"+String(Math.floor(seconds%3600/60)).padStart(2,"0"); }
+
 export default function AlternativesPage(){
   const {data:scenarios}=useScenarios();
   const {data:assignments,isError:routesError}=useRiderAssignments("D","all");

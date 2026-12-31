@@ -2,7 +2,8 @@
 
 import React, { useState } from "react";
 import { TrendingUp, Leaf, AlertTriangle, Calculator, Info } from "lucide-react";
-import { useBusinessRoi, useScenarios } from "@/hooks/useRaahi";
+import { useBusinessRoi, useScenarios, useHealth } from "@/hooks/useRaahi";
+import { AmazonRoutingPanel } from "@/components/AmazonRoutingPanel";
 import { api, ApiError } from "@/lib/api";
 import { formatInr } from "@/lib/utils";
 import type { BusinessRoiResponse, PaymentModel } from "@/types/raahi";
@@ -17,6 +18,11 @@ import {
 } from "@/components/ui/primitives";
 
 export default function BusinessImpactPage() {
+  const {data: health} = useHealth();
+  return <BusinessForBatch key={health?.active_batch_id ?? "loading"} />;
+}
+
+function BusinessForBatch() {
   const { data: initialData, isLoading } = useBusinessRoi();
   const { data: scenarioData } = useScenarios();
   const [roi, setRoi] = useState<BusinessRoiResponse | null>(null);
@@ -111,6 +117,11 @@ export default function BusinessImpactPage() {
         </div>
       </div>
 
+      <details className="rounded-md border border-teal-200 bg-white p-3">
+        <summary className="cursor-pointer font-medium text-sm">Historical Amazon routing evidence and assumptions calculator</summary>
+        <p className="text-xs text-slate-500 my-2">Separate historical comparison; not an input to the simulated ROI figures below and not actual Amazon savings.</p>
+        <AmazonRoutingPanel />
+      </details>
       {active?.disclaimer && (
         <div className="rounded-md border border-amber-200 bg-amber-50/70 px-4 py-2 text-xs text-amber-900 flex items-center gap-2">
           <Info className="h-4 w-4 shrink-0" />

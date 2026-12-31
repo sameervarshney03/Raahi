@@ -804,7 +804,11 @@ def get_consolidation(
 @router.get("/risk/amazon-evidence")
 def get_amazon_evidence(svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
     ctx = svc.get_active_context()
-    return amazon_evidence(ctx["snapshot_settings"], ctx["orders"], ctx["batch_id"])
+    evidence = amazon_evidence(ctx["snapshot_settings"], ctx["orders"], ctx["batch_id"])
+    if evidence.get("screening") and ctx["meta"].get("source_label") != "region_" + ctx["snapshot_settings"].region_id:
+        evidence["screening"] = None
+        evidence["screening_reason"] = "Historical screening requires an authorized regional fixture."
+    return evidence
 
 
 @router.get("/risk/predictions")
@@ -1313,7 +1317,10 @@ def run_demo_mode_step_endpoint(
 
 @router.post("/demo-mode/reset")
 def reset_demo_mode_endpoint(svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
-    return svc.reset_demo_mode()
+    try:
+        return svc.reset_demo_mode()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # =====================================================================

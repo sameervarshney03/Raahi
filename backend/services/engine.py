@@ -1228,6 +1228,8 @@ class RaahiService:
 
     def reset_demo_mode(self) -> dict[str, Any]:
         with self._lock:
+            if self.get_active_context()["snapshot_settings"].region_id != "bengaluru":
+                raise ValueError("Guided demo reset is only supported on the original Bengaluru scenario.")
             self.reset_demo_state()
             state = self.get_or_init_simulation(reset=True)
             return self._versioned_simulation_result(

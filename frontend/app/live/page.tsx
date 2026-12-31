@@ -109,16 +109,27 @@ export default function LiveOperationsPage() {
   const [urgEntranceId, setUrgEntranceId] = useState<string>("E_URG901");
   const [urgLat, setUrgLat] = useState<string>("12.9155");
   const [urgLon, setUrgLon] = useState<string>("77.6412");
-  const regional = sim?.depot?.depot_id !== undefined && sim.depot.depot_id !== "HUB_HSR";
+  const regional = health?.region?.id !== undefined && health.region.id !== "bengaluru";
   const depotLat = sim?.depot?.lat;
   const depotLon = sim?.depot?.lon;
   const depotId = sim?.depot?.depot_id;
+  const firstStop = sim?.stop_markers?.[0];
+  const nodes = [...new Set([depotId, ...(sim?.stop_markers ?? []).map(s => s.entrance_id)].filter((id): id is string => Boolean(id)))];
+  const fromNode = nodes.includes(closureFrom) ? closureFrom : nodes[0] ?? "";
+  const toNode = nodes.includes(closureTo) && closureTo !== fromNode ? closureTo : nodes.find(id => id !== fromNode) ?? "";
+  const availableRiders = (sim?.riders ?? []).filter(r => r.available);
+  const activeBreakdownRider = availableRiders.some(r => r.rider_id === breakdownRider) ? breakdownRider : availableRiders[0]?.rider_id ?? "";
+  const activeTrafficArea = regional && trafficArea !== "ALL" && !nodes.includes(trafficArea) ? "ALL" : trafficArea;
   useEffect(() => {
-    if (regional && depotLat != null && depotLon != null && depotId) {
-      setUrgLat(String(depotLat)); setUrgLon(String(depotLon));
-      setTrafficArea("ALL"); setClosureFrom(depotId);
-    }
-  }, [regional, depotLat, depotLon, depotId]);
+    if (depotLat == null || depotLon == null || !depotId) return;
+    setUrgLat(String(regional ? firstStop?.lat ?? depotLat : 12.9155));
+    setUrgLon(String(regional ? firstStop?.lon ?? depotLon : 77.6412));
+    setTrafficArea(regional ? "ALL" : "HSR");
+    setClosureFrom(depotId);
+    setClosureTo(firstStop?.entrance_id ?? "");
+  // Reset inputs only when the active simulation changes, not on telemetry updates.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sim?.sim_id, depotId, regional]);
   const [urgWeightG, setUrgWeightG] = useState<string>("950");
   const [urgWinStart, setUrgWinStart] = useState<string>("14:00");
   const [urgWinEnd, setUrgWinEnd] = useState<string>("17:30");
@@ -230,14 +241,14 @@ export default function LiveOperationsPage() {
         params = { order_id: validTargetOrderId, new_start_ist: newStartIst, new_end_ist: newEndIst };
       } else if (disruptionType === "traffic_congestion") {
         params = {
-          area: trafficArea,
+          area: activeTrafficArea,
           multiplier: Number(trafficMult),
           duration_min: Number(trafficDurMin),
         };
       } else if (disruptionType === "rider_breakdown") {
-        params = { rider_id: breakdownRider };
+        params = { rider_id: activeBreakdownRider };
       } else if (disruptionType === "road_closure") {
-        params = { from_loc: closureFrom, to_loc: closureTo, bidirectional: true };
+        params = { from_loc: fromNode, to_loc: toNode, bidirectional: true };
       } else if (disruptionType === "urgent_order") {
         params = {
           order_id: urgOrderId,
@@ -399,7 +410,7 @@ export default function LiveOperationsPage() {
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl font-semibold text-slate-900">Live Operations &amp; Simulation</h1>
             <Badge variant={clockHeld ? "amber" : sim?.status === "running" ? "teal" : sim?.status === "completed" ? "neutral" : "amber"}>
-              <Clock className="h-3 w-3" /> {sim?.sim_time_ist ?? "09:55"} local time · {clockHeld ? "AWAITING DECISION" : (sim?.status?.toUpperCase() ?? "IDLE")}
+              <Clock className="h-3 w-3" /> {sim?.sim_time_ist ?? "--:--"} local time · {clockHeld ? "AWAITING DECISION" : (sim?.status?.toUpperCase() ?? "IDLE")}
             </Badge>
             <Badge variant="neutral">ID: {sim?.sim_id ?? "—"}</Badge>
           </div>
@@ -772,7 +783,7 @@ export default function LiveOperationsPage() {
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">Corridor / Area</label>
                       <select
-                        value={trafficArea}
+                        value={activeTrafficArea}
                         onChange={(e) => setTrafficArea(e.target.value)}
                         className="w-full h-8 rounded-md border border-slate-300 bg-white px-2"
                       >
@@ -780,6 +791,7 @@ export default function LiveOperationsPage() {
                         <option value="Koramangala">Koramangala</option>
                         <option value="BTM">BTM Layout</option></>}
                         <option value="ALL">Entire Hub</option>
+                        {regional && nodes.map(id => <option key={id} value={id}>{id}</option>)}
                       </select>
                     </div>
                     <div>
@@ -813,7 +825,7 @@ export default function LiveOperationsPage() {
                     <label className="block font-medium text-slate-700 mb-1">Rider to Mark Unavailable</label>
                     <select
                       aria-label="Breakdown rider"
-                      value={breakdownRider}
+                      value={activeBreakdownRider}
                       onChange={(e) => setBreakdownRider(e.target.value)}
                       className="w-full h-9 rounded-md border border-slate-300 bg-white px-2 text-xs"
                     >
@@ -832,21 +844,15 @@ export default function LiveOperationsPage() {
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">From Node</label>
-                      <input
-                        type="text"
-                        value={closureFrom}
-                        onChange={(e) => setClosureFrom(e.target.value)}
-                        className="w-full h-8 rounded-md border border-slate-300 px-2"
-                      />
+                      <select value={fromNode} aria-label="From node" onChange={(e) => setClosureFrom(e.target.value)} className="w-full h-8 rounded-md border border-slate-300 px-2">
+                        {nodes.map(id => <option key={id} value={id}>{id}</option>)}
+                      </select>
                     </div>
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">To Node</label>
-                      <input
-                        type="text"
-                        value={closureTo}
-                        onChange={(e) => setClosureTo(e.target.value)}
-                        className="w-full h-8 rounded-md border border-slate-300 px-2"
-                      />
+                      <select value={toNode} aria-label="To node" onChange={(e) => setClosureTo(e.target.value)} className="w-full h-8 rounded-md border border-slate-300 px-2">
+                        {nodes.filter(id => id !== fromNode).map(id => <option key={id} value={id}>{id}</option>)}
+                      </select>
                     </div>
                   </div>
                 )}
@@ -926,7 +932,7 @@ export default function LiveOperationsPage() {
                 )}
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <Button type="submit" size="sm" variant="primary" disabled={busy || !sim || (targetRequired && !validTargetOrderId)}>
+                  <Button type="submit" size="sm" variant="primary" disabled={busy || !sim || (targetRequired && !validTargetOrderId) || (disruptionType === "road_closure" && (!fromNode || !toNode)) || (disruptionType === "rider_breakdown" && !activeBreakdownRider)}>
                     Trigger Disruption &amp; Compute Proposal
                   </Button>
                   {(sim?.can_restore_previous || sim?.restore_block_reason) && (
