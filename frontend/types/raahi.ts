@@ -976,3 +976,24 @@ export interface AmazonRiskEvidence {
   screening?: {date: string; split: string; unavailable: number; total: number;
     rows: {order_id: string; probability: number; review: boolean}[]} | null;
 }
+export type AmazonRoutingMethod = "recorded" | "nearest" | "raahi";
+export interface AmazonRoutingTotals {
+  travel_s: number; geodesic_km: number; planned_elapsed_s: number;
+}
+export interface AmazonRoutingSummary {
+  routes: number; paired_routes: number; paired_stops: number; paired_parcel_entries: number; totals: Record<AmazonRoutingMethod,AmazonRoutingTotals>;
+  feasible_routes: Record<AmazonRoutingMethod,number>;
+  travel_reduction_vs_recorded_pct: number | null; travel_reduction_vs_nearest_pct: number | null;
+  wins_vs_recorded: number; wins_vs_nearest: number;
+}
+export interface AmazonRoutingEvidence {
+  available: boolean; reason?: string;
+  evaluation?: {
+    dataset: string; cohort: string; route_count: number; stops: number; parcels: number;
+    overall: AmazonRoutingSummary; by_city: Record<string,AmazonRoutingSummary>;
+    constrained: AmazonRoutingSummary; constrained_unavailable: number; duplicate_parcel_routes: number;
+    constrained_pairwise: Record<"recorded"|"nearest",{routes:number; travel_reduction_pct:number|null; elapsed_reduction_pct:number|null; wins:number}>;
+    scaling: {stops:number; median_runtime_ms:number; min_runtime_ms:number; max_runtime_ms:number; complete_runs:number; runs:number}[];
+    notes: string[]; solver_iterations: number;
+  };
+}

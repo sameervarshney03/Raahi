@@ -57,6 +57,7 @@ from raahi.travel import classify_routing_mode
 
 from raahi.regions import available_scenarios, region_metadata
 from raahi.amazon_evidence import amazon_evidence
+from raahi.amazon_routing_evidence import amazon_routing_evidence
 
 router = APIRouter(prefix="/api/v1", tags=["Raahi API v1"])
 
@@ -1149,6 +1150,11 @@ def export_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
+
+
+@router.get("/benchmarks/amazon-routing")
+def get_amazon_routing_benchmark() -> dict[str, Any]:
+    return amazon_routing_evidence()
 
 
 @router.get("/benchmarks")

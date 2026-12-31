@@ -253,6 +253,7 @@ export const api = {
       `/api/v1/snapshots/${encodeURIComponent(snapshotId)}/restore`,
       { method: "POST" }
     ),
+  amazonRouting: () => fetchJson<import("@/types/raahi").AmazonRoutingEvidence>("/api/v1/benchmarks/amazon-routing"),
   benchmarks: () => fetchJson<BenchmarksResponse>("/api/v1/benchmarks"),
   templateUrl: () => sessionUrl("/api/v1/orders/template"),
   sampleCsvUrl: () => sessionUrl("/api/v1/orders/sample"),

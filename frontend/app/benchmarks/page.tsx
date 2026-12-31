@@ -11,6 +11,7 @@ import {
   Legend,
   ResponsiveContainer,
 } from "recharts";
+import { AmazonRoutingPanel } from "@/components/AmazonRoutingPanel";
 import { AmazonEvaluationPanel } from "@/components/AmazonRiskPanels";
 import { useBenchmarks } from "@/hooks/useRaahi";
 import { formatInr } from "@/lib/utils";
@@ -50,6 +51,7 @@ export default function BenchmarksPage() {
         <Badge variant="navy">Model: {data?.active_model_version ?? "loading"}</Badge>
       </div>
 
+      <AmazonRoutingPanel />
       <AmazonEvaluationPanel />
 
       {/* Active ML Model Chronological Split Evaluation + Calibration Chart */}
