@@ -56,6 +56,7 @@ from raahi.risk import RiskModelBundle
 from raahi.travel import classify_routing_mode
 
 from raahi.regions import available_scenarios, region_metadata
+from raahi.amazon_evidence import amazon_evidence
 
 router = APIRouter(prefix="/api/v1", tags=["Raahi API v1"])
 
@@ -797,6 +798,12 @@ def get_consolidation(
         "groups": groups,
         "rejected_merges": [asdict(rm) for rm in plan_c.rejected_merges],
     }
+
+
+@router.get("/risk/amazon-evidence")
+def get_amazon_evidence(svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
+    ctx = svc.get_active_context()
+    return amazon_evidence(ctx["snapshot_settings"], ctx["orders"], ctx["batch_id"])
 
 
 @router.get("/risk/predictions")

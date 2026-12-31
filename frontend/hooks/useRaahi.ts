@@ -83,6 +83,11 @@ export function useConsolidation(plan = "D") {
   });
 }
 
+export function useAmazonEvidence() {
+  const { ready, batchId } = useApiContext();
+  return useQuery({queryKey: ["amazonEvidence",batchId],queryFn: api.amazonEvidence,retry: 1,enabled: ready});
+}
+
 export function useRiskPredictions(plan = "D") {
   const { ready, batchId } = useApiContext();
   return useQuery({

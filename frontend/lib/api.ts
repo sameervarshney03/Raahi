@@ -216,6 +216,7 @@ export const api = {
       `/api/v1/riders/assignments?plan=${plan}&rider_id=${encodeURIComponent(riderId)}`
     ),
   consolidation: (plan = "D") => fetchJson<ConsolidationResponse>(`/api/v1/consolidation?plan=${plan}`),
+  amazonEvidence: () => fetchJson<import("@/types/raahi").AmazonRiskEvidence>("/api/v1/risk/amazon-evidence"),
   riskPredictions: (plan = "D") => fetchJson<RiskPredictionsResponse>(`/api/v1/risk/predictions?plan=${plan}`),
   confirmAvailability: (order_id: string, confirmed_start_ist: string, confirmed_end_ist: string) =>
     fetchJson<{

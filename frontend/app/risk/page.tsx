@@ -16,6 +16,7 @@ import {
   useRiskPredictions,
   useSnapshots,
 } from "@/hooks/useRaahi";
+import { AmazonScreeningPanel } from "@/components/AmazonRiskPanels";
 import { api, ApiError } from "@/lib/api";
 import { parseWindow, preventionAction, windowError } from "@/lib/prevention";
 import { formatInr } from "@/lib/utils";
@@ -114,7 +115,7 @@ export default function FailurePredictionPage() {
         <div>
           <h1 className="text-xl font-semibold text-slate-900">Delivery failure prevention</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            High risk starts at {Math.round((risk?.review_threshold ?? 0.4) * 100)}%. The review list also shows useful lower-risk alternatives. Orders are never automatically cancelled.
+            Synthetic slot simulation: high risk starts at {Math.round((risk?.review_threshold ?? 0.4) * 100)}%. The review list also shows useful lower-risk alternatives. Orders are never automatically cancelled.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -125,6 +126,7 @@ export default function FailurePredictionPage() {
         </div>
       </div>
 
+      <AmazonScreeningPanel />
       {msg && (
         <div
           className={`rounded-md border px-4 py-2.5 text-sm flex items-center gap-2 ${

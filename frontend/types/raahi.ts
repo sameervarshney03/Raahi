@@ -949,3 +949,30 @@ export interface BalancePreview {
   moves: Array<{order_ids:string[]; from_rider:string; to_rider:string}>;
   note: string;
 }
+export interface AmazonRiskMetrics {
+  n: number; failures: number; prevalence: number; average_precision: number | null;
+  roc_auc: number | null; brier: number; log_loss: number; mean_score: number;
+  review?: {threshold: number; reviewed: number; review_pct: number; true_positives: number;
+    false_positives: number; precision: number | null; recall: number | null; lift: number | null};
+}
+export interface AmazonRiskEvidence {
+  available: boolean;
+  batch_id: string;
+  region: string;
+  reason?: string;
+  screening_reason?: string | null;
+  evaluation?: {
+    dataset: string; model_version: string; selected_model: string; screening_status: string;
+    screening_eligible: boolean; source_candidate_count: number; source_failures: number;
+    split_counts: Record<string,{start: string; end: string; n: number; failures: number; routes: number}>;
+    test: Record<"global_prior" | "city_prior" | "selected_model", AmazonRiskMetrics>;
+    by_city: Record<string,{model: AmazonRiskMetrics; city_prior: AmazonRiskMetrics}>;
+    threshold: number; notes: string[];
+    sensitivity: {excluded_metadata_conflicts: number; holdout_conflicts: number; holdout_with_conflicts: AmazonRiskMetrics};
+    without_planned_service_sensitivity?: AmazonRiskMetrics;
+    route_cluster_bootstrap_95?: Record<string,number[]>;
+    calibration_bands: {band: number; n: number; mean_predicted: number; observed_rate: number}[];
+  };
+  screening?: {date: string; split: string; unavailable: number; total: number;
+    rows: {order_id: string; probability: number; review: boolean}[]} | null;
+}

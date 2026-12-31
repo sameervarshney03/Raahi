@@ -11,6 +11,7 @@ import {
   Legend,
   ResponsiveContainer,
 } from "recharts";
+import { AmazonEvaluationPanel } from "@/components/AmazonRiskPanels";
 import { useBenchmarks } from "@/hooks/useRaahi";
 import { formatInr } from "@/lib/utils";
 import {
@@ -49,11 +50,13 @@ export default function BenchmarksPage() {
         <Badge variant="navy">Model: {data?.active_model_version ?? "loading"}</Badge>
       </div>
 
+      <AmazonEvaluationPanel />
+
       {/* Active ML Model Chronological Split Evaluation + Calibration Chart */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
         <Card className="xl:col-span-7">
           <CardHeader>
-            <CardTitle>Chronological 60 / 15 / 15 Day Model Evaluation (Active Scenario)</CardTitle>
+            <CardTitle>Synthetic slot model — chronological 60 / 15 / 15 day evaluation</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
             <div className="overflow-x-auto">
