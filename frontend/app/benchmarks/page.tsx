@@ -11,6 +11,8 @@ import {
   Legend,
   ResponsiveContainer,
 } from "recharts";
+import { AmazonRoutingPanel } from "@/components/AmazonRoutingPanel";
+import { AmazonEvaluationPanel } from "@/components/AmazonRiskPanels";
 import { useBenchmarks } from "@/hooks/useRaahi";
 import { formatInr } from "@/lib/utils";
 import {
@@ -43,17 +45,25 @@ export default function BenchmarksPage() {
             Benchmarks &amp; ML Model Evaluation
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Offline synthetic benchmarks (`seeds = 100..129`, `N = 50..500`) separated from active scenario `{data?.active_scenario_batch_id ?? "—"}`.
+            Historical Amazon research and offline synthetic experiments are separate. Synthetic benchmark seeds 100–129, N = 50–500; active scenario `{data?.active_scenario_batch_id ?? "—"}`.
           </p>
         </div>
-        <Badge variant="navy">Model: {data?.active_model_version ?? "loading"}</Badge>
+        <Badge variant="navy">Synthetic slot model: {data?.active_model_version ?? "loading"}</Badge>
       </div>
 
+      <nav aria-label="Benchmark sections" className="flex flex-wrap gap-2 text-xs font-medium">
+        {[["routing-evidence","Historical routing"],["risk-evidence","Observed ML risk"],["synthetic-evidence","Synthetic evaluation"]].map(([id,label]) =>
+          <a key={id} href={`#${id}`} className="rounded-md border border-slate-200 bg-white px-3 py-2 text-teal-800 hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-teal-600">{label}</a>
+        )}
+      </nav>
+      <section id="routing-evidence" className="scroll-mt-4"><AmazonRoutingPanel /></section>
+      <section id="risk-evidence" className="scroll-mt-4"><AmazonEvaluationPanel /></section>
+
       {/* Active ML Model Chronological Split Evaluation + Calibration Chart */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+      <div id="synthetic-evidence" className="grid grid-cols-1 xl:grid-cols-12 gap-4 scroll-mt-4">
         <Card className="xl:col-span-7">
           <CardHeader>
-            <CardTitle>Chronological 60 / 15 / 15 Day Model Evaluation (Active Scenario)</CardTitle>
+            <CardTitle>Synthetic slot model — chronological 60 / 15 / 15 day evaluation</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
             <div className="overflow-x-auto">

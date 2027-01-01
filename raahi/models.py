@@ -19,14 +19,14 @@ DEFAULT_DEPOT_LON = 77.6389
 
 
 def seconds_to_ist(seconds: int) -> str:
-    """Format seconds since 00:00 IST as HH:MM."""
+    """Format seconds since local midnight as HH:MM."""
     mins = int(round(seconds / 60.0))
     hours, rem = divmod(mins, 60)
     return f"{hours:02d}:{rem:02d}"
 
 
 def ist_to_seconds(hhmm: str) -> int:
-    """Parse strict HH:MM 24-hour IST string into seconds since midnight."""
+    """Parse strict HH:MM 24-hour local time string into seconds since midnight."""
     text = hhmm.strip()
     parts = text.split(":")
     if len(parts) != 2:
@@ -42,7 +42,7 @@ def ist_to_seconds(hhmm: str) -> int:
 
 
 def slot_for_time(seconds: int) -> SlotName:
-    """Classify an IST time (seconds since midnight) into morning/afternoon/evening."""
+    """Classify a local wall-clock time (seconds since midnight) into morning/afternoon/evening."""
     if seconds < 12 * 3600:
         return "morning"
     if seconds < 16 * 3600:
@@ -74,8 +74,8 @@ class ScenarioSettings:
     depot_lon: float = DEFAULT_DEPOT_LON
     num_riders: int = 4
     rider_capacity_g: int = 15000
-    shift_start_s: int = 9 * 3600   # 09:00 IST
-    shift_end_s: int = 18 * 3600    # 18:00 IST
+    shift_start_s: int = 9 * 3600   # 09:00 local
+    shift_end_s: int = 18 * 3600    # 18:00 local
     detour_factor: float = 1.3
     speed_kmh: float = 20.0
     entry_service_min: int = 3
@@ -92,6 +92,9 @@ class ScenarioSettings:
     osrm_base_url: str = "https://router.project-osrm.org"
     osrm_profile: str = "driving"
     failure_prevalence_target: float | None = None
+    region_id: str = "bengaluru"
+    city: str = "Bengaluru"
+    timezone: str = "Asia/Kolkata"
 
 
 @dataclass(frozen=True)

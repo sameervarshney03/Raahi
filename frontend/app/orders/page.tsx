@@ -17,7 +17,7 @@ import {
 import { api, ApiError } from "@/lib/api";
 import { parseCsvPreviewRows } from "@/lib/csvPreview";
 import { matchPin, pinFile, readPins, updateEntrancePinCsv } from "@/lib/addressCsv";
-import { useHealth, useRefreshBatchRaahi } from "@/hooks/useRaahi";
+import { useAmazonEvidence, useHealth, useRefreshBatchRaahi } from "@/hooks/useRaahi";
 import type { AddressReview, CsvValidationSummary, DataQualityReport, OrderItem } from "@/types/raahi";
 import {
   Badge,
@@ -108,6 +108,11 @@ function AddressScores({ report }: { report: AddressReview }) {
 }
 
 export default function OrdersPage() {
+  const {data: health} = useHealth();
+  return <OrdersForBatch key={health?.active_batch_id ?? "loading"} />;
+}
+
+function OrdersForBatch() {
   const [search, setSearch] = useState("");
   const [payment, setPayment] = useState("all");
   const [addressType, setAddressType] = useState("all");
@@ -151,6 +156,9 @@ export default function OrdersPage() {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const refreshBatch = useRefreshBatchRaahi();
   const health = useHealth();
+  const {data: evidence} = useAmazonEvidence();
+  const screening = evidence?.batch_id === health.data?.active_batch_id ? evidence?.screening : null;
+  const scores = new Map(screening?.rows.map(row => [row.order_id, row]) ?? []);
 
   const uploadsAllowed = health.data?.csv_uploads_allowed ?? false;
   const isCustomDataset = health.data?.dataset_kind === "custom";
@@ -598,7 +606,7 @@ export default function OrdersPage() {
               <div className="flex flex-col sm:flex-row items-center justify-center gap-3 text-xs text-slate-600">
                 <FileSpreadsheet className="h-5 w-5 text-teal-700 shrink-0" />
                 <span>
-                  Drag and drop a Bengaluru dispatch `.csv` file here, or{" "}
+                  Drag and drop a dispatch `.csv` file here, or{" "}
                   <button
                     type="button"
                     onClick={() => fileRef.current?.click()}
@@ -1061,10 +1069,10 @@ export default function OrdersPage() {
                     <th className="px-3 py-2 text-left">Order</th>
                     <th className="px-3 py-2 text-left">Gate</th>
                     <th className="px-3 py-2 text-right">Wt (g)</th>
-                    <th className="px-3 py-2 text-left">Promise (IST)</th>
+                    <th className="px-3 py-2 text-left">Promise (local time)</th>
                     <th className="px-3 py-2 text-left">Payment</th>
                     <th className="px-3 py-2 text-left">Rider / ETA</th>
-                    <th className="px-3 py-2 text-right">Risk</th>
+                    <th className="px-3 py-2 text-right">Simulated risk</th>
                     <th className="px-3 py-2 text-left">Status</th>
                   </tr>
                 </thead>
@@ -1107,6 +1115,7 @@ export default function OrdersPage() {
                         {o.assigned_rider ? `${o.assigned_rider} · ${o.eta_ist}` : "Unassigned"}
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums">
+                        {scores.get(o.order_id)?.review && <div className="mb-1"><Badge variant="amber">Historical review</Badge></div>}
                         {o.failure_prob !== null ? `${(o.failure_prob * 100).toFixed(1)}%` : "—"}
                       </td>
                       <td className="px-3 py-2">
@@ -1161,11 +1170,11 @@ export default function OrdersPage() {
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-100">
                   <dt className="text-slate-500">Promised Window</dt>
-                  <dd>{selectedOrder.window_start_ist}–{selectedOrder.window_end_ist} IST</dd>
+                  <dd>{selectedOrder.window_start_ist}–{selectedOrder.window_end_ist} local time</dd>
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-100">
                   <dt className="text-slate-500">Effective Window</dt>
-                  <dd>{selectedOrder.effective_start_ist}–{selectedOrder.effective_end_ist} IST</dd>
+                  <dd>{selectedOrder.effective_start_ist}–{selectedOrder.effective_end_ist} local time</dd>
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-100">
                   <dt className="text-slate-500">Address Quality</dt>
@@ -1185,17 +1194,22 @@ export default function OrdersPage() {
                   <dt className="text-slate-500">Assigned Stop</dt>
                   <dd>
                     {selectedOrder.assigned_rider ?? "Unassigned"} ·{" "}
-                    {selectedOrder.assigned_visit_id ?? "—"} ({selectedOrder.eta_ist ?? "—"} IST)
+                    {selectedOrder.assigned_visit_id ?? "—"} ({selectedOrder.eta_ist ?? "—"} local time)
                   </dd>
                 </div>
                 <div className="flex justify-between py-1">
-                  <dt className="text-slate-500">Predicted Failure Risk</dt>
+                  <dt className="text-slate-500">Simulated Failure Risk</dt>
                   <dd className="font-semibold text-amber-700">
                     {selectedOrder.failure_prob !== null
                       ? `${(selectedOrder.failure_prob * 100).toFixed(1)}%`
                       : "Unavailable"}
                   </dd>
                 </div>
+                {screening && <div className="mt-2 rounded border border-teal-200 p-2">
+                  <dt className="font-medium">Historical Amazon screening</dt>
+                  <dd>{scores.has(selectedOrder.order_id) ? (scores.get(selectedOrder.order_id)!.probability * 100).toFixed(1) + "% estimated first-observed failure probability" : "No unambiguous historical score available."}</dd>
+                  <dd className="text-slate-500 mt-1">{screening.split} sample / {screening.date}. Research only; not a new customer prediction or route decision. <a className="underline" href="/risk">See evidence</a>.</dd>
+                </div>}
               </dl>
             )}
           </CardContent>

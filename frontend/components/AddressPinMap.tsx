@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 
-const cartoKey = process.env.NEXT_PUBLIC_CARTO_API_KEY?.trim() ?? "";
+const offlineDemo = process.env.NEXT_PUBLIC_RAAHI_OFFLINE_MAP === "1";
+const cartoKey = offlineDemo ? "" : process.env.NEXT_PUBLIC_CARTO_API_KEY?.trim() ?? "";
 const styleUrl = `https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json?key=${encodeURIComponent(cartoKey)}`;
 const offlineStyle: maplibregl.StyleSpecification = {
   version: 8,
@@ -23,7 +24,7 @@ export function AddressPinMap({ lat, lon, onPick }: {
   const offlineRef = useRef(false);
   const readyRef = useRef(false);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(cartoKey));
   onPickRef.current = onPick;
 
   useEffect(() => {
@@ -93,6 +94,7 @@ export function AddressPinMap({ lat, lon, onPick }: {
     markerRef.current?.setLngLat([lon, lat]);
   }, [lat, lon]);
 
+  if (!cartoKey) return <p className="text-xs text-slate-700">Geographic basemap disabled. Use the coordinate fields to propose a correction.</p>;
   return <div className="space-y-1">
     <div ref={container} className="h-80 rounded border border-amber-300 bg-slate-200" aria-label="Address pin review map" />
     {loading && <p className="text-xs text-slate-700">Loading geographic basemap; pin clicks are disabled until it is ready.</p>}

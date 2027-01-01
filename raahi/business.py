@@ -338,7 +338,11 @@ def compute_environmental_impact(
     }
 
 
-def _hub_sector(lat: float, lon: float) -> str:
+def _hub_sector(lat: float, lon: float, settings: ScenarioSettings) -> str:
+    if settings.region_id not in ("bengaluru", "bengaluru_inspired"):
+        vertical = "North" if lat >= settings.depot_lat else "South"
+        horizontal = "East" if lon >= settings.depot_lon else "West"
+        return f"{vertical}-{horizontal} of hub"
     if lon < 77.622:
         return "BTM Layout"
     if lat > 12.922:
@@ -384,7 +388,7 @@ def build_geographical_analytics(
             o.entrance_id,
             {
                 "entrance_id": o.entrance_id,
-                "sector": _hub_sector(o.lat, o.lon),
+                "sector": _hub_sector(o.lat, o.lon, settings),
                 "lat": o.lat,
                 "lon": o.lon,
                 "rider_ids": set(),
@@ -539,6 +543,6 @@ def build_upload_data_quality_report(orders: list[Order], filename: str) -> dict
         "unknown_preferred_slot_pct": round(100.0 * unknown_pref_n / n, 1),
         "weight_min_g": min(weights),
         "weight_max_g": max(weights),
-        "window_span_ist": f"{seconds_to_ist(min_ws)}–{seconds_to_ist(max_we)} IST",
+        "window_span_ist": f"{seconds_to_ist(min_ws)}–{seconds_to_ist(max_we)} local time",
         "warnings": warnings,
     }

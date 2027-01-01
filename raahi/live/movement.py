@@ -29,7 +29,7 @@ def _polyline_distances(coords: list[list[float]]) -> tuple[list[float], float]:
 def _interpolate_polyline(coords: list[list[float]], frac: float) -> tuple[float, float, float]:
     """Interpolate (lat, lon, heading_deg) along [[lon, lat], ...] at fraction in [0, 1]."""
     if not coords:
-        return 12.9116, 77.6389, 0.0
+        raise ValueError("Cannot interpolate an empty route geometry.")
     if len(coords) == 1:
         return coords[0][1], coords[0][0], 0.0
     f = max(0.0, min(1.0, float(frac)))
@@ -173,7 +173,7 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
                 state,
                 event_type="traffic_cleared",
                 title=f"Traffic Cleared ({tz.get('area', 'corridor')})",
-                summary=f"Temporary {tz.get('multiplier', 1.0)}x traffic congestion expired at {seconds_to_ist(t)} IST.",
+                summary=f"Temporary {tz.get('multiplier', 1.0)}x traffic congestion expired at {seconds_to_ist(t)} local time.",
             )
         else:
             still_active_traffic.append(tz)
@@ -219,7 +219,7 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
             state,
             event_type="deliveries_completed",
             title=f"Completed {len(newly_delivered)} Delivery(s)",
-            summary=f"Settled parcels {', '.join(newly_delivered[:6])}{'...' if len(newly_delivered) > 6 else ''} by {seconds_to_ist(t)} IST.",
+            summary=f"Settled parcels {', '.join(newly_delivered[:6])}{'...' if len(newly_delivered) > 6 else ''} by {seconds_to_ist(t)} local time.",
             details={"order_ids": newly_delivered},
         )
 
@@ -393,7 +393,7 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
             state,
             event_type="simulation_completed",
             title="All Routes Completed",
-            summary=f"All active riders returned to hub by {seconds_to_ist(t)} IST.",
+            summary=f"All active riders returned to hub by {seconds_to_ist(t)} local time.",
         )
 
     # Stop marker statuses for MapLibre
@@ -613,7 +613,8 @@ def _compute_route_pose(
     stops = route.stops
 
     for idx, st in enumerate(stops):
-        leg_poly = legs[idx] if idx < len(legs) else [[depot_lon, depot_lat], [st.lon, st.lat]]
+        previous = [stops[idx-1].lon, stops[idx-1].lat] if idx else [depot_lon, depot_lat]
+        leg_poly = (legs[idx] if idx < len(legs) else None) or [previous, [st.lon, st.lat]]
         leg_dur = max(1, st.arrival_s - prev_end_s)
 
         if t < st.arrival_s:
@@ -664,7 +665,7 @@ def _compute_route_pose(
         prev_end_s = st.service_end_s
 
     # Return leg: last stop -> depot
-    ret_poly = legs[-1] if legs else [[stops[-1].lon, stops[-1].lat], [depot_lon, depot_lat]]
+    ret_poly = (legs[-1] if len(legs) > len(stops) else None) or [[stops[-1].lon, stops[-1].lat], [depot_lon, depot_lat]]
     ret_dur = max(1, route.return_arrival_s - prev_end_s)
     frac = (t - prev_end_s) / ret_dur
     lat, lon, hdg = _interpolate_polyline(ret_poly, frac)

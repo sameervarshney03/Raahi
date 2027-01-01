@@ -15,6 +15,7 @@ export interface SchematicRouteMapProps {
   onSelectRider?: (riderId: string) => void;
   geoData?: GeoAnalyticsResponse;
   geoLayer?: GeoLayerType;
+  offlineDemo?: boolean;
 }
 
 type Point = [number, number];
@@ -31,7 +32,7 @@ function geoAppearance(layer: GeoLayerType, node: GeoAnalyticsResponse["nodes"][
   }
 }
 
-export function SchematicRouteMap({ geometry, assignments = [], selectedRider = "all", highlightOrderId = "", heightClass = "h-[430px]", onSelectStop, liveSim, onSelectRider, geoData, geoLayer = "none" }: SchematicRouteMapProps) {
+export function SchematicRouteMap({ geometry, assignments = [], selectedRider = "all", highlightOrderId = "", heightClass = "h-[430px]", onSelectStop, liveSim, onSelectRider, geoData, geoLayer = "none", offlineDemo = false }: SchematicRouteMapProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const depot = liveSim?.depot ?? geometry?.depot;
   const routes = geometry?.routes.filter((r) => selectedRider === "all" || r.rider_id === selectedRider) ?? [];
@@ -53,10 +54,11 @@ export function SchematicRouteMap({ geometry, assignments = [], selectedRider = 
     });
     return result.filter(([lon, lat]) => Number.isFinite(lon) && Number.isFinite(lat));
   })();
-  const minX = Math.min(...points.map((p) => p[0]), 77.6389);
-  const maxX = Math.max(...points.map((p) => p[0]), 77.6389);
-  const minY = Math.min(...points.map((p) => p[1]), 12.9116);
-  const maxY = Math.max(...points.map((p) => p[1]), 12.9116);
+  const extent = points.length ? points : [[0, 0]];
+  const minX = Math.min(...extent.map(p => p[0]));
+  const maxX = Math.max(...extent.map(p => p[0]));
+  const minY = Math.min(...extent.map(p => p[1]));
+  const maxY = Math.max(...extent.map(p => p[1]));
   const project = ([lon, lat]: Point): Point => [50 + ((lon - minX) / Math.max(maxX - minX, 0.001)) * 900, 590 - ((lat - minY) / Math.max(maxY - minY, 0.001)) * 540];
   const path = (coords: Point[]) => coords.filter(([lon, lat]) => Number.isFinite(lon) && Number.isFinite(lat)).map((p) => project(p).join(",")).join(" ");
   const activate = (action: () => void) => (event: React.KeyboardEvent<SVGGElement>) => {
@@ -66,7 +68,7 @@ export function SchematicRouteMap({ geometry, assignments = [], selectedRider = 
   return (
     <div className="relative rounded-lg border border-slate-200 bg-slate-100 overflow-hidden" data-testid="schematic-route-map">
       <div className="absolute left-3 top-3 z-10 rounded-md border border-amber-200 bg-amber-50/95 px-2.5 py-1 text-[11px] font-medium text-amber-900 shadow-xs">
-        Interactive map unavailable. Showing schematic routes.
+        {offlineDemo ? "Offline demo: schematic routes (no road basemap)." : "Interactive map unavailable. Showing schematic routes."}
       </div>
       <svg className={`w-full ${heightClass}`} viewBox="0 0 1000 640" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Schematic routes showing the hub, rider routes and delivery stops">
         <rect width="1000" height="640" fill="#F1F5F9" />

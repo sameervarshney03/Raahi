@@ -28,10 +28,12 @@ from raahi.storage import _serialize_plan, deserialize_plan
 from raahi.travel import UNREACHABLE_SENTINEL, haversine_metres
 
 
-def _location_matches_area(loc_id: str, lat: float, lon: float, area: str) -> bool:
+def _location_matches_area(loc_id: str, lat: float, lon: float, area: str, *, strict: bool = False) -> bool:
     a = area.strip().lower()
     if a in ("", "all", "all_hub", "bengaluru_hub"):
         return True
+    if strict:
+        return a == loc_id.lower()
     if a in loc_id.lower():
         return True
     # Geographic synthetic sectors around HSR Layout Hub (12.9116, 77.6389)
@@ -65,7 +67,7 @@ def apply_matrix_perturbations(
         area = str(tz.get("area", "all"))
         mult = max(1.0, float(tz.get("multiplier", 1.5)))
         for i, lid in enumerate(base_matrix.location_ids):
-            if _location_matches_area(lid, *base_matrix.coords[lid], area):
+            if _location_matches_area(lid, *base_matrix.coords[lid], area, strict=bool(tz.get("exact_location"))):
                 node_multipliers[i] = max(node_multipliers[i], mult)
     for i in range(n):
         for j in range(n):
@@ -259,7 +261,7 @@ def _apply_disruption(
         ns = max(ns, state.sim_time_s, settings.shift_start_s)
         if ns + min_svc_s > ne:
             raise ValueError(
-                f"New availability {new_start_ist}–{new_end_ist} already passed relative to current clock {seconds_to_ist(state.sim_time_s)} IST."
+                f"New availability {new_start_ist}–{new_end_ist} already passed relative to current clock {seconds_to_ist(state.sim_time_s)} local time."
             )
         if ns + min_svc_s > settings.shift_end_s:
             raise ValueError("New availability does not allow delivery within the rider shift.")
@@ -292,7 +294,7 @@ def _apply_disruption(
             "slot_probabilities": slot_scores,
         }
         affected = oid
-        window = f"{seconds_to_ist(ns)}-{seconds_to_ist(ne)} IST"
+        window = f"{seconds_to_ist(ns)}-{seconds_to_ist(ne)} local time"
         action = params.get("customer_action")
         if action == "confirm_availability":
             title = f"Customer Availability Confirmed: {oid}"
@@ -305,7 +307,10 @@ def _apply_disruption(
             summary = f"Customer {oid} requested availability shift to {window}."
 
     elif event_type == "traffic_congestion":
-        area = str(params.get("area", "HSR")).strip()
+        area = str(params.get("area", "HSR" if state.settings.region_id == "bengaluru" else "all")).strip()
+        regional = state.settings.region_id != "bengaluru"
+        if regional and area.lower() not in ("all", "all_hub") and area not in state.base_matrix.coords:
+            raise ValueError("Use all locations or an existing location ID for regional traffic.")
         multiplier = float(params.get("multiplier", 1.6))
         duration_min = int(params.get("duration_min", 60))
         if not math.isfinite(multiplier) or not 1.05 <= multiplier <= 4.0:
@@ -314,7 +319,7 @@ def _apply_disruption(
             raise ValueError("Duration must be between 5 and 480 minutes.")
 
         if not area or not any(
-            _location_matches_area(lid, *state.base_matrix.coords[lid], area)
+            _location_matches_area(lid, *state.base_matrix.coords[lid], area, strict=regional)
             for lid in state.base_matrix.location_ids
         ):
             raise ValueError("Traffic area must match at least one scenario location.")
@@ -322,6 +327,7 @@ def _apply_disruption(
         state.traffic_multipliers.append(
             {
                 "area": area,
+                "exact_location": regional,
                 "source": "dispatcher_simulation",
                 "multiplier": multiplier,
                 "duration_min": duration_min,
@@ -335,7 +341,7 @@ def _apply_disruption(
         )
         affected = area
         title = f"Traffic Congestion ({area} ×{multiplier:.2f})"
-        summary = f"Applied {multiplier:.2f}x travel duration in {area} for {duration_min} min until {seconds_to_ist(state.sim_time_s + duration_min * 60)} IST."
+        summary = f"Applied {multiplier:.2f}x travel duration in {area} for {duration_min} min until {seconds_to_ist(state.sim_time_s + duration_min * 60)} local time."
 
     elif event_type == "rider_breakdown":
         rid = str(params.get("rider_id", "R2")).strip()
@@ -362,7 +368,7 @@ def _apply_disruption(
         }
         title = f"Rider Breakdown: {rid}"
         summary = (
-            f"Rider {rid} broke down at ({rs.lat:.4f}, {rs.lon:.4f}) at {seconds_to_ist(state.sim_time_s)} IST "
+            f"Rider {rid} broke down at ({rs.lat:.4f}, {rs.lon:.4f}) at {seconds_to_ist(state.sim_time_s)} local time "
             f"with {len(stranded)} pending parcel(s) requiring physical handover."
         )
 
@@ -418,10 +424,12 @@ def _apply_disruption(
         if oid in order_map:
             raise ValueError(f"Order '{oid}' already exists.")
         ent_id = str(params.get("entrance_id", "E_URG01")).strip() or f"E_{oid}"
-        lat = float(params.get("lat", 12.9155))
-        lon = float(params.get("lon", 77.6412))
+        lat = float(params.get("lat", state.settings.depot_lat))
+        lon = float(params.get("lon", state.settings.depot_lon))
         if not math.isfinite(lat) or not math.isfinite(lon) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
             raise ValueError("Urgent order coordinates must be finite, valid latitude and longitude.")
+        if settings.region_id != "bengaluru" and (abs(lat - settings.depot_lat) > 2 or abs(lon - settings.depot_lon) > 2):
+            raise ValueError("Urgent order coordinates must be inside the active regional service area.")
         if ent_id == settings.depot_id or ent_id.startswith(("CUR_", "HANDOVER_")):
             raise ValueError("Urgent order entrance ID is reserved for routing infrastructure.")
         if ent_id in state.base_matrix.coords:
@@ -477,7 +485,7 @@ def _apply_disruption(
         title = f"Urgent Order Inserted: {oid}"
         summary = (
             f"Inserted urgent {weight_g} g {payment} order {oid} at ({lat:.4f}, {lon:.4f}), "
-            f"window {seconds_to_ist(ws)}–{seconds_to_ist(we)} IST."
+            f"window {seconds_to_ist(ws)}–{seconds_to_ist(we)} local time."
         )
 
     elif event_type == "order_cancellation":
@@ -741,7 +749,7 @@ def restore_previous_plan(state: SimulationState) -> dict[str, Any]:
         event_type="plan_restored",
         title=f"Restored Previous Plan ({snap['snapshot_tag']})",
         summary=(
-            f"Restored route sequence from {snap['saved_at_ist']} IST while preserving all "
+            f"Restored route sequence from {snap['saved_at_ist']} local time while preserving all "
             f"completed deliveries and attempt records."
         ),
     )

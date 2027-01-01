@@ -127,6 +127,9 @@ export type PrivateSession = { enabled: boolean; role: "dispatcher" | "rider" | 
 export type PrivateManifest = { batch_id: string; snapshot_id: string; rider_id: string; riders: RiderAssignment[] };
 
 export const api = {
+  regions: () => fetchJson<{regions: import("@/types/raahi").Region[]}>("/api/v1/regions"),
+  loadRegion: (id: string) => fetchJson<{batch_id: string; order_count: number; region: import("@/types/raahi").Region}>(
+    "/api/v1/regions/" + encodeURIComponent(id) + "/load", {method: "POST"}),
   privateSession: () => fetchJson<PrivateSession>("/api/v1/auth/session"),
   privateSignIn: (token: string) => fetchJson<PrivateSession>("/api/v1/auth/login", {
     method: "POST", body: JSON.stringify({ token }),
@@ -213,6 +216,7 @@ export const api = {
       `/api/v1/riders/assignments?plan=${plan}&rider_id=${encodeURIComponent(riderId)}`
     ),
   consolidation: (plan = "D") => fetchJson<ConsolidationResponse>(`/api/v1/consolidation?plan=${plan}`),
+  amazonEvidence: () => fetchJson<import("@/types/raahi").AmazonRiskEvidence>("/api/v1/risk/amazon-evidence"),
   riskPredictions: (plan = "D") => fetchJson<RiskPredictionsResponse>(`/api/v1/risk/predictions?plan=${plan}`),
   confirmAvailability: (order_id: string, confirmed_start_ist: string, confirmed_end_ist: string) =>
     fetchJson<{
@@ -249,6 +253,7 @@ export const api = {
       `/api/v1/snapshots/${encodeURIComponent(snapshotId)}/restore`,
       { method: "POST" }
     ),
+  amazonRouting: () => fetchJson<import("@/types/raahi").AmazonRoutingEvidence>("/api/v1/benchmarks/amazon-routing"),
   benchmarks: () => fetchJson<BenchmarksResponse>("/api/v1/benchmarks"),
   templateUrl: () => sessionUrl("/api/v1/orders/template"),
   sampleCsvUrl: () => sessionUrl("/api/v1/orders/sample"),

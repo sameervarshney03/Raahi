@@ -284,7 +284,7 @@ def init_simulation_state(
         title="Simulation Initialized",
         summary=(
             f"Loaded {len(orders)} orders across {settings.num_riders} riders under {active_plan.plan_name} "
-            f"(clock starts at {seconds_to_ist(start_s)} IST)."
+            f"(clock starts at {seconds_to_ist(start_s)} local time)."
         ),
     )
     return state

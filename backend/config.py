@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import os
 
+from raahi.config import is_public_demo
+
 _TRUTHY = {"1", "true", "yes", "on"}
-
-
-def is_public_demo() -> bool:
-    """Return True when running with public demonstration safeguards enabled."""
-    return os.getenv("RAAHI_PUBLIC_DEMO", "0").strip() == "1"
 
 
 def is_csv_upload_allowed() -> bool:

@@ -428,7 +428,7 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                     row_number=idx,
                     column="window_start",
                     cause="Missing required 'window_start'.",
-                    remedy="Provide 24-hour IST time HH:MM (e.g. 14:00).",
+                    remedy="Provide 24-hour local time HH:MM (e.g. 14:00).",
                 )
             )
         else:
@@ -450,7 +450,7 @@ def parse_orders_csv_text(csv_text: str) -> tuple[list[Order], list[ValidationEr
                     row_number=idx,
                     column="window_end",
                     cause="Missing required 'window_end'.",
-                    remedy="Provide 24-hour IST time HH:MM (e.g. 18:00).",
+                    remedy="Provide 24-hour local time HH:MM (e.g. 18:00).",
                 )
             )
         else:

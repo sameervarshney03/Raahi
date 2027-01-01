@@ -174,9 +174,7 @@ export default function RoutePlannerPage() {
           </div>
           <div className="text-[11px] text-teal-700 font-medium">
             {currentRow && currentRow.delta_vs_primary_rs != null && currentRow.km_saved_vs_primary != null
-              ? `Δ ${formatInr(currentRow.delta_vs_primary_rs)} (${currentRow.km_saved_vs_primary.toFixed(
-                  2
-                )} km saved)`
+              ? `Δ ${formatInr(currentRow.delta_vs_primary_rs)} (${Math.abs(currentRow.km_saved_vs_primary).toFixed(2)} km ${currentRow.km_saved_vs_primary < 0 ? "extra" : "saved"})`
               : "—"}
           </div>
         </Card>
@@ -338,7 +336,7 @@ export default function RoutePlannerPage() {
                     />
                     <span className="text-sm font-semibold text-slate-900">{rider.rider_id}</span>
                     <span className="text-xs text-slate-500">
-                      {rider.departure_ist}–{rider.return_ist} IST
+                      {rider.departure_ist}–{rider.return_ist} local time
                     </span>
                   </div>
                   <Badge variant={rider.is_feasible ? "teal" : "red"}>

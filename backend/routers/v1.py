@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import math
+import sqlite3
 from dataclasses import asdict
 from datetime import datetime
 from typing import Any
@@ -54,6 +54,10 @@ from raahi.planning import build_review_queue
 from raahi.rider_inputs import validate_riders_csv_text
 from raahi.risk import RiskModelBundle
 from raahi.travel import classify_routing_mode
+
+from raahi.regions import available_scenarios, region_metadata
+from raahi.amazon_evidence import amazon_evidence
+from raahi.amazon_routing_evidence import amazon_routing_evidence
 
 router = APIRouter(prefix="/api/v1", tags=["Raahi API v1"])
 
@@ -125,10 +129,29 @@ def health_check(svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
         "public_demo": is_public_demo(),
         "csv_uploads_allowed": is_csv_upload_allowed(),
         "gps_available": gps_available(),
-        "dataset_kind": "custom" if source_label == "csv_upload" else "synthetic",
+        "dataset_kind": "custom" if source_label == "csv_upload" else region_metadata(st)["kind"],
+        "region": region_metadata(st),
         "dataset_name": ctx["meta"].get("batch_name"),
         "source_label": source_label,
     }
+
+
+@router.get("/regions")
+def list_regions() -> dict[str, Any]:
+    return {"regions": available_scenarios()}
+
+
+@router.post("/regions/{region_id}/load")
+def load_region(region_id: str, svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
+    try:
+        bid = svc.load_region(region_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(status_code=503, detail="Unable to save the new scenario. Please retry.") from exc
+    ctx = svc.get_active_context(batch_id=bid)
+    return {"batch_id": bid, "order_count": len(ctx["orders"]),
+            "region": region_metadata(ctx["settings"])}
 
 
 @router.post("/demo/load")
@@ -443,7 +466,7 @@ def update_scenario_settings(
 @router.post("/optimise")
 def optimise_routes(req: OptimiseRequest, svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
     try:
-        if os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1" and req.sync:
+        if is_public_demo() and req.sync:
             raise HTTPException(status_code=400, detail="Synchronous optimisation is disabled on the public demo.")
         return svc.start_optimisation_job(sync=req.sync, allow_parcel_split=req.allow_parcel_split)
     except KeyError as exc:
@@ -778,6 +801,16 @@ def get_consolidation(
         "groups": groups,
         "rejected_merges": [asdict(rm) for rm in plan_c.rejected_merges],
     }
+
+
+@router.get("/risk/amazon-evidence")
+def get_amazon_evidence(svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
+    ctx = svc.get_active_context()
+    evidence = amazon_evidence(ctx["snapshot_settings"], ctx["orders"], ctx["batch_id"])
+    if evidence.get("screening") and ctx["meta"].get("source_label") != "region_" + ctx["snapshot_settings"].region_id:
+        evidence["screening"] = None
+        evidence["screening_reason"] = "Historical screening requires an authorized regional fixture."
+    return evidence
 
 
 @router.get("/risk/predictions")
@@ -1125,6 +1158,11 @@ def export_csv(
     )
 
 
+@router.get("/benchmarks/amazon-routing")
+def get_amazon_routing_benchmark() -> dict[str, Any]:
+    return amazon_routing_evidence()
+
+
 @router.get("/benchmarks")
 def get_benchmarks(svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
     return svc.get_benchmark_summary()
@@ -1281,7 +1319,10 @@ def run_demo_mode_step_endpoint(
 
 @router.post("/demo-mode/reset")
 def reset_demo_mode_endpoint(svc: RaahiService = Depends(get_service)) -> dict[str, Any]:
-    return svc.reset_demo_mode()
+    try:
+        return svc.reset_demo_mode()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # =====================================================================

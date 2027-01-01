@@ -7,7 +7,7 @@ import { PrivateAccessGate } from "@/components/PrivateAccessGate";
 export const metadata: Metadata = {
   title: "Raahi · Last-Mile Delivery Optimisation",
   description:
-    "Bengaluru dispatch optimisation, shared-entrance consolidation, failure risk prediction, and auditable cost comparison.",
+    "Multi-region dispatch optimisation, shared-entrance consolidation, failure risk prediction, and auditable cost comparison.",
 };
 
 export default function RootLayout({

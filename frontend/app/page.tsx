@@ -127,6 +127,7 @@ export default function OverviewPage() {
           <Button size="sm" variant="outline" onClick={() => setShowDemoSettings(v => !v)} aria-expanded={showDemoSettings} disabled={busy}>
             Customize demo
           </Button>
+          <Link href="/analytics" className="inline-flex items-center rounded-md border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100">Research analytics <ArrowRight className="ml-1 h-3 w-3"/></Link>
           <Link href="/routes">
             <Button size="sm" variant="primary">
               Open Route Planner <ArrowRight className="h-3.5 w-3.5" />
@@ -327,7 +328,7 @@ export default function OverviewPage() {
                         {q.order_id} <span className="text-slate-400">({q.entrance_id})</span>
                       </td>
                       <td className="px-3 py-2 text-slate-600">
-                        {q.rider_id} · {q.current_eta_ist} IST
+                        {q.rider_id} · {q.current_eta_ist} local time
                       </td>
                       <td className="px-3 py-2 text-right font-medium text-amber-700 tabular-nums">
                         {formatPct(q.current_prob)}

@@ -55,7 +55,8 @@ export default function LiveOperationsPage() {
   const qc = useQueryClient();
   const invalidate = useInvalidateAllRaahi();
   const refreshBatch = useRefreshBatchRaahi();
-  const batchId = useHealth().data?.active_batch_id;
+  const health = useHealth().data;
+  const batchId = health?.active_batch_id;
   const [sseConnected, setSseConnected] = useState(false);
   const { data: sim, isLoading, isError: simError, refetch: refetchSim } = useSimState(!sseConnected);
   const { data: demoMode } = useDemoMode(true);
@@ -108,6 +109,27 @@ export default function LiveOperationsPage() {
   const [urgEntranceId, setUrgEntranceId] = useState<string>("E_URG901");
   const [urgLat, setUrgLat] = useState<string>("12.9155");
   const [urgLon, setUrgLon] = useState<string>("77.6412");
+  const regional = health?.region?.id !== undefined && health.region.id !== "bengaluru";
+  const depotLat = sim?.depot?.lat;
+  const depotLon = sim?.depot?.lon;
+  const depotId = sim?.depot?.depot_id;
+  const firstStop = sim?.stop_markers?.[0];
+  const nodes = [...new Set([depotId, ...(sim?.stop_markers ?? []).map(s => s.entrance_id)].filter((id): id is string => Boolean(id)))];
+  const fromNode = nodes.includes(closureFrom) ? closureFrom : nodes[0] ?? "";
+  const toNode = nodes.includes(closureTo) && closureTo !== fromNode ? closureTo : nodes.find(id => id !== fromNode) ?? "";
+  const availableRiders = (sim?.riders ?? []).filter(r => r.available);
+  const activeBreakdownRider = availableRiders.some(r => r.rider_id === breakdownRider) ? breakdownRider : availableRiders[0]?.rider_id ?? "";
+  const activeTrafficArea = regional && trafficArea !== "ALL" && !nodes.includes(trafficArea) ? "ALL" : trafficArea;
+  useEffect(() => {
+    if (depotLat == null || depotLon == null || !depotId) return;
+    setUrgLat(String(regional ? firstStop?.lat ?? depotLat : 12.9155));
+    setUrgLon(String(regional ? firstStop?.lon ?? depotLon : 77.6412));
+    setTrafficArea(regional ? "ALL" : "HSR");
+    setClosureFrom(depotId);
+    setClosureTo(firstStop?.entrance_id ?? "");
+  // Reset inputs only when the active simulation changes, not on telemetry updates.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sim?.sim_id, depotId, regional]);
   const [urgWeightG, setUrgWeightG] = useState<string>("950");
   const [urgWinStart, setUrgWinStart] = useState<string>("14:00");
   const [urgWinEnd, setUrgWinEnd] = useState<string>("17:30");
@@ -219,14 +241,14 @@ export default function LiveOperationsPage() {
         params = { order_id: validTargetOrderId, new_start_ist: newStartIst, new_end_ist: newEndIst };
       } else if (disruptionType === "traffic_congestion") {
         params = {
-          area: trafficArea,
+          area: activeTrafficArea,
           multiplier: Number(trafficMult),
           duration_min: Number(trafficDurMin),
         };
       } else if (disruptionType === "rider_breakdown") {
-        params = { rider_id: breakdownRider };
+        params = { rider_id: activeBreakdownRider };
       } else if (disruptionType === "road_closure") {
-        params = { from_loc: closureFrom, to_loc: closureTo, bidirectional: true };
+        params = { from_loc: fromNode, to_loc: toNode, bidirectional: true };
       } else if (disruptionType === "urgent_order") {
         params = {
           order_id: urgOrderId,
@@ -388,7 +410,7 @@ export default function LiveOperationsPage() {
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl font-semibold text-slate-900">Live Operations &amp; Simulation</h1>
             <Badge variant={clockHeld ? "amber" : sim?.status === "running" ? "teal" : sim?.status === "completed" ? "neutral" : "amber"}>
-              <Clock className="h-3 w-3" /> {sim?.sim_time_ist ?? "09:55"} IST · {clockHeld ? "AWAITING DECISION" : (sim?.status?.toUpperCase() ?? "IDLE")}
+              <Clock className="h-3 w-3" /> {sim?.sim_time_ist ?? "--:--"} local time · {clockHeld ? "AWAITING DECISION" : (sim?.status?.toUpperCase() ?? "IDLE")}
             </Badge>
             <Badge variant="neutral">ID: {sim?.sim_id ?? "—"}</Badge>
           </div>
@@ -443,6 +465,7 @@ export default function LiveOperationsPage() {
             size="sm"
             variant={showDemoPanel ? "primary" : "outline"}
             onClick={() => setShowDemoPanel((v) => !v)}
+            disabled={health?.region?.id !== "bengaluru"} title={health?.region?.id !== "bengaluru" ? "Guided demo is Bengaluru-only" : undefined}
           >
             <Sparkles className="h-3.5 w-3.5" /> Guided demo
           </Button>
@@ -467,7 +490,7 @@ export default function LiveOperationsPage() {
       )}
 
       {/* 12-Step Interactive Hackathon Demo Mode */}
-      {showDemoPanel && demoMode && (
+      {health?.region?.id === "bengaluru" && showDemoPanel && demoMode && (
         <Card className="border-teal-200 bg-teal-50/40">
           <CardHeader className="flex flex-row items-center justify-between gap-2 border-teal-200/70">
             <div>
@@ -686,7 +709,7 @@ export default function LiveOperationsPage() {
                     {sim.active_disruptions.traffic_multipliers.map((zone, index) => (
                       <li key={`${String(zone.area)}-${String(zone.expires_at_s)}-${index}`} className="flex flex-wrap justify-between gap-2">
                         <span>{String(zone.area)} · {Number(zone.multiplier).toFixed(2)}× travel time</span>
-                        <span>Until {String(zone.expires_at_ist)} IST · {Math.max(0, Math.ceil((Number(zone.expires_at_s) - sim.sim_time_s) / 60))} min left</span>
+                        <span>Until {String(zone.expires_at_ist)} local time · {Math.max(0, Math.ceil((Number(zone.expires_at_s) - sim.sim_time_s) / 60))} min left</span>
                       </li>
                     ))}
                   </ul>
@@ -735,7 +758,7 @@ export default function LiveOperationsPage() {
                 {disruptionType === "customer_unavailable" && (
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="block font-medium text-slate-700 mb-1">New Start (IST)</label>
+                      <label className="block font-medium text-slate-700 mb-1">New Start (local time)</label>
                       <input
                         type="text"
                         value={newStartIst}
@@ -744,7 +767,7 @@ export default function LiveOperationsPage() {
                       />
                     </div>
                     <div>
-                      <label className="block font-medium text-slate-700 mb-1">New End (IST)</label>
+                      <label className="block font-medium text-slate-700 mb-1">New End (local time)</label>
                       <input
                         type="text"
                         value={newEndIst}
@@ -760,14 +783,15 @@ export default function LiveOperationsPage() {
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">Corridor / Area</label>
                       <select
-                        value={trafficArea}
+                        value={activeTrafficArea}
                         onChange={(e) => setTrafficArea(e.target.value)}
                         className="w-full h-8 rounded-md border border-slate-300 bg-white px-2"
                       >
-                        <option value="HSR">HSR Layout</option>
+                        {!regional && <><option value="HSR">HSR Layout</option>
                         <option value="Koramangala">Koramangala</option>
-                        <option value="BTM">BTM Layout</option>
+                        <option value="BTM">BTM Layout</option></>}
                         <option value="ALL">Entire Hub</option>
+                        {regional && nodes.map(id => <option key={id} value={id}>{id}</option>)}
                       </select>
                     </div>
                     <div>
@@ -801,7 +825,7 @@ export default function LiveOperationsPage() {
                     <label className="block font-medium text-slate-700 mb-1">Rider to Mark Unavailable</label>
                     <select
                       aria-label="Breakdown rider"
-                      value={breakdownRider}
+                      value={activeBreakdownRider}
                       onChange={(e) => setBreakdownRider(e.target.value)}
                       className="w-full h-9 rounded-md border border-slate-300 bg-white px-2 text-xs"
                     >
@@ -820,21 +844,15 @@ export default function LiveOperationsPage() {
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">From Node</label>
-                      <input
-                        type="text"
-                        value={closureFrom}
-                        onChange={(e) => setClosureFrom(e.target.value)}
-                        className="w-full h-8 rounded-md border border-slate-300 px-2"
-                      />
+                      <select value={fromNode} aria-label="From node" onChange={(e) => setClosureFrom(e.target.value)} className="w-full h-8 rounded-md border border-slate-300 px-2">
+                        {nodes.map(id => <option key={id} value={id}>{id}</option>)}
+                      </select>
                     </div>
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">To Node</label>
-                      <input
-                        type="text"
-                        value={closureTo}
-                        onChange={(e) => setClosureTo(e.target.value)}
-                        className="w-full h-8 rounded-md border border-slate-300 px-2"
-                      />
+                      <select value={toNode} aria-label="To node" onChange={(e) => setClosureTo(e.target.value)} className="w-full h-8 rounded-md border border-slate-300 px-2">
+                        {nodes.filter(id => id !== fromNode).map(id => <option key={id} value={id}>{id}</option>)}
+                      </select>
                     </div>
                   </div>
                 )}
@@ -888,14 +906,14 @@ export default function LiveOperationsPage() {
                       type="text"
                       value={urgWinStart}
                       onChange={(e) => setUrgWinStart(e.target.value)}
-                      placeholder="Start IST"
+                      placeholder="Start local time"
                       className="h-8 rounded-md border border-slate-300 px-2"
                     />
                     <input
                       type="text"
                       value={urgWinEnd}
                       onChange={(e) => setUrgWinEnd(e.target.value)}
-                      placeholder="End IST"
+                      placeholder="End local time"
                       className="h-8 rounded-md border border-slate-300 px-2"
                     />
                   </div>
@@ -914,7 +932,7 @@ export default function LiveOperationsPage() {
                 )}
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <Button type="submit" size="sm" variant="primary" disabled={busy || !sim || (targetRequired && !validTargetOrderId)}>
+                  <Button type="submit" size="sm" variant="primary" disabled={busy || !sim || (targetRequired && !validTargetOrderId) || (disruptionType === "road_closure" && (!fromNode || !toNode)) || (disruptionType === "rider_breakdown" && !activeBreakdownRider)}>
                     Trigger Disruption &amp; Compute Proposal
                   </Button>
                   {(sim?.can_restore_previous || sim?.restore_block_reason) && (
@@ -1208,7 +1226,7 @@ export default function LiveOperationsPage() {
                   <div key={cr.request_id} className="rounded border border-slate-200 p-2 bg-slate-50/70">
                     <div className="flex items-center justify-between font-medium text-slate-900">
                       <span>{cr.order_id} · {cr.action}</span>
-                      <span className="text-[11px] text-slate-500">{cr.sim_time_ist} IST</span>
+                      <span className="text-[11px] text-slate-500">{cr.sim_time_ist} local time</span>
                     </div>
                     <div className="text-slate-600 mt-0.5">{cr.summary}</div>
                   </div>
@@ -1227,7 +1245,7 @@ export default function LiveOperationsPage() {
               <div key={ev.event_id} className="border-l-2 border-teal-600 pl-2.5 py-1">
                 <div className="flex items-center justify-between gap-2 font-medium text-slate-900">
                   <span>{ev.title}</span>
-                  <span className="text-[11px] text-slate-500 tabular-nums">{ev.sim_time_ist} IST</span>
+                  <span className="text-[11px] text-slate-500 tabular-nums">{ev.sim_time_ist} local time</span>
                 </div>
                 <div className="text-slate-600 text-[11px]">{ev.summary}</div>
               </div>

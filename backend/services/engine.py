@@ -89,6 +89,8 @@ from raahi.live.models import (
 from raahi.live.replanning import recalculate_proposal_service_recovery
 from raahi.live.movement import settle_and_evaluate_simulation
 
+from raahi.regions import load_regional_fixture, region_metadata
+
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DEFAULT_DB_PATH = BASE_DIR / "data" / "raahi.sqlite3"
 DEFAULT_HISTORY_CSV = BASE_DIR / "data" / "demo" / "historical_attempts.csv"
@@ -299,11 +301,11 @@ class RaahiService:
             bid = batch_id or f"BATCH_{uuid.uuid4().hex[:8].upper()}"
             settings = ScenarioSettings(
                 solver_seed=seed,
-                routing_provider="osrm" if os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1" and fixture == "demo60" and seed == 42 and order_count == 60 else "offline_haversine",
+                routing_provider="osrm" if is_public_demo() and fixture == "demo60" and seed == 42 and order_count == 60 else "offline_haversine",
             )
             bundled = (
                 _bundled_demo_plan_payloads()
-                if os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1"
+                if is_public_demo()
                 and os.getenv("RAAHI_BUILD_ASSETS", "0") != "1"
                 and fixture == "demo60" and seed == 42 and order_count == 60
                 else None
@@ -312,15 +314,23 @@ class RaahiService:
                 plans = {key: deserialize_plan(value) for key, value in bundled.items()}
             else:
                 plans, _, _ = self._compute_all_plans(orders, settings, contact_count=0)
-            self.storage.save_batch(bid, bname, orders, settings, source_label=src, set_active=True)
-            self.storage.save_plan_snapshot(
-                batch_id=bid,
-                trigger_reason=f"Loaded {bname}",
-                settings=settings,
-                orders=orders,
-                plans=plans,
-                contact_count=0,
-            )
+            self.storage.save_planned_batch(bid, bname, orders, settings, src, plans,
+                                            trigger_reason=f"Loaded {bname}")
+            self._active_sim = None
+            return bid
+
+    def load_region(self, key: str) -> str:
+        with self._lock:
+            if any(j.get("status") in ("queued", "running") for j in self._jobs.values()):
+                raise ValueError("Wait for the current optimisation to finish.")
+            if key == "bengaluru":
+                return self.load_demo_batch()
+            orders, settings, name = load_regional_fixture(key)
+            # Compute before changing the active batch; malformed input or solver failure preserves it.
+            plans, _, _ = self._compute_all_plans(orders, settings, contact_count=0)
+            bid = f"REGION_{uuid.uuid4().hex[:8].upper()}"
+            self.storage.save_planned_batch(bid, name, orders, settings, f"region_{key}", plans,
+                                            trigger_reason=f"Loaded {name}")
             self._active_sim = None
             return bid
 
@@ -383,6 +393,10 @@ class RaahiService:
                     "errors": [],
                 }
             active = self.get_active_context()
+            # Generic uploads are the existing Bengaluru workflow; require explicit reset
+            # rather than inheriting an unrelated US depot or falsely attributing a CSV to Amazon.
+            if active["settings"].region_id != "bengaluru":
+                return False, {"status_code": 409, "detail": "Switch to the original Bengaluru scenario before uploading a custom CSV.", "errors": []}
             settings = active["settings"]
             bid = f"CSV_{uuid.uuid4().hex[:8].upper()}"
             job_id = f"JOB_{uuid.uuid4().hex[:10].upper()}"
@@ -469,7 +483,7 @@ class RaahiService:
                 ctx = self.get_active_context()
                 orders = [replace(o, confirmed_start_s=None, confirmed_end_s=None) for o in ctx["orders"]]
                 settings = ctx["settings"]
-                src = "cloned_scenario"
+                src = ctx["meta"]["source_label"] if settings.region_id != "bengaluru" else "cloned_scenario"
             elif fixture == "three_parcel":
                 orders = three_parcel_fixture_orders()
                 settings = ScenarioSettings(solver_seed=seed)
@@ -505,7 +519,7 @@ class RaahiService:
         if clear_prev:
             updates["failure_prevalence_target"] = None
         new_s = replace(base, **updates)
-        if os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1":
+        if is_public_demo():
             from raahi.travel import validate_public_routing_settings
 
             validate_public_routing_settings(new_s)
@@ -604,7 +618,7 @@ class RaahiService:
                 if existing and existing["status"] in ("queued", "running"):
                     return {**existing, "deduplicated": True}
 
-            if os.getenv("RAAHI_PUBLIC_DEMO", "0") == "1" and len(self._active_job_keys) >= 2:
+            if is_public_demo() and len(self._active_job_keys) >= 2:
                 raise RuntimeError("Public demo optimisation queue is full.")
 
             job_id = f"JOB_{uuid.uuid4().hex[:10].upper()}"
@@ -710,7 +724,7 @@ class RaahiService:
                     "detail": (
                         f"Confirmed window {conf_start_ist}–{conf_end_ist} has insufficient intersection "
                         f"(< {min_svc_s // 60} min) with promised window "
-                        f"{seconds_to_ist(target.window_start_s)}–{seconds_to_ist(target.window_end_s)} IST."
+                        f"{seconds_to_ist(target.window_start_s)}–{seconds_to_ist(target.window_end_s)} local time."
                     )
                 }
 
@@ -1041,7 +1055,7 @@ class RaahiService:
                         state,
                         event_type="simulation_started",
                         title="Simulation Started",
-                        summary=f"Dispatch clock running at {state.speed}x speed from {seconds_to_ist(state.sim_time_s)} IST.",
+                        summary=f"Dispatch clock running at {state.speed}x speed from {seconds_to_ist(state.sim_time_s)} local time.",
                     )
             elif action == "pause":
                 advance_clock_wall(state)
@@ -1050,7 +1064,7 @@ class RaahiService:
                     state,
                     event_type="simulation_paused",
                     title="Simulation Paused",
-                    summary=f"Simulation clock paused at {seconds_to_ist(state.sim_time_s)} IST.",
+                    summary=f"Simulation clock paused at {seconds_to_ist(state.sim_time_s)} local time.",
                 )
             elif action == "resume":
                 if state.status != "completed":
@@ -1060,7 +1074,7 @@ class RaahiService:
                         state,
                         event_type="simulation_resumed",
                         title="Simulation Resumed",
-                        summary=f"Simulation clock resumed at {seconds_to_ist(state.sim_time_s)} IST ({state.speed}x).",
+                        summary=f"Simulation clock resumed at {seconds_to_ist(state.sim_time_s)} local time ({state.speed}x).",
                     )
             elif action == "set_speed":
                 advance_clock_wall(state)
@@ -1071,7 +1085,7 @@ class RaahiService:
                     state,
                     event_type="speed_changed",
                     title=f"Speed Changed to {state.speed}x",
-                    summary=f"Updated simulation speed multiplier to {state.speed}x at {seconds_to_ist(state.sim_time_s)} IST.",
+                    summary=f"Updated simulation speed multiplier to {state.speed}x at {seconds_to_ist(state.sim_time_s)} local time.",
                 )
             elif action == "tick":
                 step = int(tick_seconds or 60)
@@ -1085,8 +1099,8 @@ class RaahiService:
                     append_timeline_event(
                         state,
                         event_type="advanced_to_event",
-                        title=f"Advanced to {seconds_to_ist(nxt)} IST",
-                        summary=f"Stepped clock directly to next scheduled delivery/route event at {seconds_to_ist(nxt)} IST.",
+                        title=f"Advanced to {seconds_to_ist(nxt)} local time",
+                        summary=f"Stepped clock directly to next scheduled delivery/route event at {seconds_to_ist(nxt)} local time.",
                     )
             else:
                 raise ValueError(f"Unsupported simulation action '{action}'.")
@@ -1161,7 +1175,8 @@ class RaahiService:
             view = build_customer_portal_view(token, self.storage, state, rb)
             if view is not None:
                 source_label = self.storage.get_batch_source_label(state.batch_id)
-                view["dataset_kind"] = "custom" if source_label == "csv_upload" else "synthetic"
+                view["dataset_kind"] = "custom" if source_label == "csv_upload" else region_metadata(state.settings)["kind"]
+                view["region"] = region_metadata(state.settings)
             return self._snapshot_sequencer.capture(view) if view is not None else None
 
     def submit_customer_portal_action(
@@ -1181,6 +1196,9 @@ class RaahiService:
                 self._persist_sim(state)
             if ok and res.get("customer_view") is not None:
                 res = copy.deepcopy(res)
+                source = self.storage.get_batch_source_label(state.batch_id)
+                res["customer_view"]["region"] = region_metadata(state.settings)
+                res["customer_view"]["dataset_kind"] = "custom" if source == "csv_upload" else region_metadata(state.settings)["kind"]
                 res["customer_view"] = self._snapshot_sequencer.capture(res["customer_view"])
             return ok, res
 
@@ -1193,6 +1211,8 @@ class RaahiService:
         with self._lock:
             state = self.get_or_init_simulation()
             rb, _ = self.get_risk_bundle(state.settings.failure_prevalence_target, state.settings.review_threshold)
+            if state.settings.region_id != "bengaluru":
+                raise ValueError("Guided demo is only supported on the original Bengaluru scenario.")
             res = execute_demo_step(self, state, rb, step_num)
             # Notice step 1 may reset _active_sim to a new SimulationState
             cur = self.get_or_init_simulation()
@@ -1200,6 +1220,8 @@ class RaahiService:
 
     def reset_demo_mode(self) -> dict[str, Any]:
         with self._lock:
+            if self.get_active_context()["snapshot_settings"].region_id != "bengaluru":
+                raise ValueError("Guided demo reset is only supported on the original Bengaluru scenario.")
             self.reset_demo_state()
             state = self.get_or_init_simulation(reset=True)
             return self._versioned_simulation_result(
@@ -1292,6 +1314,7 @@ class RaahiService:
             origin = (
                 "User CSV Upload"
                 if ctx["meta"].get("source_label") == "csv_upload"
+                else "Amazon augmented simulation" if region_metadata(ctx["snapshot_settings"])["kind"] == "amazon_augmented"
                 else "Synthetic Seed Data"
             )
             return build_geographical_analytics(
