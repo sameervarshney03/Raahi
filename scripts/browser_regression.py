@@ -1,13 +1,14 @@
 """Optional local browser smoke test with synthetic API and Next dev server.
 
 Requires Playwright's Python package and a local Chrome installation. The API
-Uses local ports 8000 and 3000.
+Uses available loopback ports.
 """
 
 from __future__ import annotations
 
 import atexit
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -17,7 +18,15 @@ from urllib.request import urlopen
 from playwright.sync_api import sync_playwright
 
 
-BASE = "http://127.0.0.1:3000"
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return str(sock.getsockname()[1])
+
+
+api_port, web_port = free_port(), free_port()
+API = f"http://127.0.0.1:{api_port}"
+BASE = f"http://127.0.0.1:{web_port}"
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = Path("C:/Program Files/Google/Chrome/Application/chrome.exe")
 PAGES = ["/", "/routes", "/live", "/orders", "/risk", "/consolidation", "/simulator", "/business", "/rider", "/benchmarks"]
@@ -26,10 +35,12 @@ PAGES = ["/", "/routes", "/live", "/orders", "/risk", "/consolidation", "/simula
 demo_db = ROOT / "tmp_browser_regression.sqlite3"
 for suffix in ("", "-wal", "-shm"):
     Path(str(demo_db) + suffix).unlink(missing_ok=True)
-api_env = {**os.environ, "RAAHI_PUBLIC_DEMO": "1", "RAAHI_DB_PATH": str(demo_db)}
-web_env = {**os.environ, "NEXT_PUBLIC_API_BASE_URL": "http://127.0.0.1:8000"}
-api_process = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "8000"], cwd=ROOT, env=api_env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
-web_process = subprocess.Popen(["node", str(ROOT / "frontend/node_modules/next/dist/bin/next"), "dev", "--hostname", "127.0.0.1", "--port", "3000"], cwd=ROOT / "frontend", env=web_env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+api_env = {**os.environ, "RAAHI_PUBLIC_DEMO": "1", "RAAHI_DB_PATH": str(demo_db),
+           "RAAHI_PRIVATE_ACCESS": "0", "RAAHI_GPS_ENABLED": "0", "RAAHI_OFFLINE_DEMO": "0",
+           "RAAHI_CORS_ORIGINS": BASE}
+web_env = {**os.environ, "NEXT_PUBLIC_API_BASE_URL": API, "NEXT_TELEMETRY_DISABLED": "1"}
+api_process = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", api_port, "--no-access-log"], cwd=ROOT, env=api_env)
+web_process = subprocess.Popen(["node", str(ROOT / "frontend/node_modules/next/dist/bin/next"), "dev", "--hostname", "127.0.0.1", "--port", web_port], cwd=ROOT / "frontend", env=web_env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
 atexit.register(lambda: [process.terminate() for process in (web_process, api_process) if process.poll() is None])
 
 
@@ -43,13 +54,13 @@ def wait_for(url: str) -> None:
         except Exception:
             pass
         if api_process.poll() is not None or web_process.poll() is not None:
-            raise RuntimeError("A local test server exited before becoming ready")
+            raise RuntimeError(f"Server exited before ready: API={api_process.poll()}, Next={web_process.poll()}")
         time.sleep(1)
     raise TimeoutError(f"Local test server did not respond: {url}")
 
 
-wait_for("http://127.0.0.1:8000/api/v1/health")
-wait_for("http://127.0.0.1:3000/")
+wait_for(API + "/api/v1/health")
+wait_for(BASE + "/")
 
 
 def verify_page(page, route: str) -> None:
@@ -65,6 +76,11 @@ def verify_page(page, route: str) -> None:
 with sync_playwright() as playwright:
     chrome = str(CHROME)
     disabled = playwright.chromium.launch(executable_path=chrome, headless=True, args=["--disable-webgl"])
+    from scripts.incident_browser import verify_incidents
+    verify_incidents(disabled, BASE)
+    if "--incidents-only" in sys.argv:
+        disabled.close()
+        sys.exit(0)
     page = disabled.new_page(viewport={"width": 1440, "height": 900})
     for route in PAGES:
         verify_page(page, route)
@@ -106,8 +122,8 @@ with sync_playwright() as playwright:
         request.continue_()
     slow.route("**/api/v1/health", delay_health)
     slow.goto(BASE, wait_until="domcontentloaded")
-    slow.get_by_text("Waking the Raahi backend and loading the synthetic demo…").wait_for(timeout=10_000)
-    slow.get_by_text("Waking the Raahi backend and loading the synthetic demo…").wait_for(state="hidden", timeout=25_000)
+    slow.get_by_text("Connecting to Raahi and loading the active dataset…").wait_for(timeout=10_000)
+    slow.get_by_text("Connecting to Raahi and loading the active dataset…").wait_for(state="hidden", timeout=25_000)
     print("PASS: slow backend shows and clears waking status")
     disabled.close()
 
