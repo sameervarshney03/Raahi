@@ -602,6 +602,8 @@ export interface DecisionExplanation {
 }
 
 export interface PendingProposal {
+  incident_affected?: string[];
+  incident_changes?: { order_id: string; before: [string, string]; after: [string, string] | null }[];
   proposal_id: string;
   status: string;
   created_at_ist: string;

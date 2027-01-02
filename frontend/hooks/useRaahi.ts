@@ -128,6 +128,17 @@ export function useBenchmarks() {
   return useQuery({ queryKey: ["benchmarks", batchId], queryFn: api.benchmarks, retry: 1, enabled: ready });
 }
 
+export function useIncidents(simulationId?: string) {
+  const { ready, batchId } = useApiContext();
+  return useQuery({
+    queryKey: ["incidents", simulationId, batchId],
+    queryFn: async () => (await api.incidents()).filter(item => item.simulation_id === simulationId),
+    enabled: ready && !!simulationId,
+    refetchInterval: 3000,
+    retry: 1,
+  });
+}
+
 export function useSimState(pollWhenRunning = true) {
   const { ready, batchId } = useApiContext();
   return useQuery({

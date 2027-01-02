@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from backend.schemas.incidents import Decision, Incident, Report
 from raahi.live.models import SimulationState, current_stops, unresolved_live_order_ids
-from raahi.models import ist_to_seconds
+from raahi.models import ist_to_seconds, seconds_to_ist
 
 
 def now():
@@ -132,7 +132,19 @@ def act(state: SimulationState, incident_id: str, action: str, decision: Decisio
         if report.category == "customer_unavailable":
             params["customer_action"] = "confirm_availability"
         event = "rider_breakdown" if report.category == "vehicle_breakdown" else report.category
+        before = {oid: (s["rider_id"], s["eta"]) for s in current_stops(state) for oid in s["order_ids"]}
         proposal = recover(state, event, params)
+        plan = proposal["proposed_plan_serialized"]
+        after = {oid: (route["rider_id"], seconds_to_ist(stop["service_start_s"]))
+                 for route in plan["routes"] for stop in route["stops"] for oid in stop["order_ids"]}
+        unassigned = {row["order_id"] for row in plan["unassigned"]}
+        for oid in unassigned:
+            after.pop(oid, None)
+        proposal["incident_changes"] = [
+            {"order_id": oid, "before": before[oid], "after": after.get(oid)}
+            for oid in sorted(before) if before[oid] != after.get(oid) or oid in item["affected"]
+        ]
+        proposal["incident_affected"] = item["affected"]
         item = state.incidents[incident_id]
         item.update(status="proposal_pending", proposal_id=proposal["proposal_id"])
         record(item, "Proposal generated · " + proposal["proposal_id"])

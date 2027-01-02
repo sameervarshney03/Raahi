@@ -132,9 +132,9 @@ export const api = {
     fetchJson<import("./incidents").Incident>("/api/v1/incidents", {
       method: "POST", body: JSON.stringify(report),
     }),
-  incidentAction: (id: string, action: import("./incidents").IncidentAction) =>
+  incidentAction: (id: string, action: import("./incidents").IncidentAction, decision = {}) =>
     fetchJson<import("./incidents").IncidentResult>(`/api/v1/incidents/${encodeURIComponent(id)}/${action}`, {
-      method: "POST",
+      method: "POST", body: JSON.stringify(decision),
     }),
   regions: () => fetchJson<{regions: import("@/types/raahi").Region[]}>("/api/v1/regions"),
   loadRegion: (id: string) => fetchJson<{batch_id: string; order_count: number; region: import("@/types/raahi").Region}>(

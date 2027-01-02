@@ -1,8 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useSimState } from "@/hooks/useRaahi";
+import { useIncidents, useSimState } from "@/hooks/useRaahi";
 import { api } from "@/lib/api";
 import { categories, type Category, type Report } from "@/lib/incidents";
 import { Button } from "@/components/ui/primitives";
@@ -11,14 +11,19 @@ const field = "block w-full rounded border border-slate-300 bg-white p-2 text-sm
 
 export function RiderIncidents({ riderId, reasons }: { riderId: string; reasons: string[] }) {
   const { data: sim, isError } = useSimState();
+  const { data: incidents } = useIncidents(sim?.sim_id);
   const rider = sim?.riders.find(r => r.rider_id === riderId);
   if (!sim || !rider) return <p role="status">{isError ? "Simulation unavailable." : "Loading simulated route…"}</p>;
   const stops = (sim.current_stops ?? []).filter(s => s.rider_id === riderId);
   const edges = stops.filter(s => s.from_loc);
   const eligible = rider.available && stops.length > 0;
+  const latest = incidents?.find(i => i.rider_id === riderId);
   return (
     <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
       <h2 className="font-semibold">Simulated current route · {riderId}</h2>
+      <RouteChanges key={sim.sim_id + riderId} orders={stops.flatMap(s => s.order_ids)} revision={sim.disruption_count} pending={!!sim.pending_proposal} />
+      {latest && <p role="status">{categories[latest.category]} · {latest.status.replaceAll("_", " ")}
+        {latest.exceptions.length > 0 && " · Recovery still required"}</p>}
       <p className="text-slate-600">{rider.available ? `Next: ${rider.next_destination} · ${rider.next_eta_ist} local time` : "Rider offline"}</p>
       <ol className="space-y-1 text-xs">
         {stops.map(s => <li key={s.sequence}>#{s.sequence} · {s.entrance_id} · {s.eta} · {s.order_ids.join(", ")}</li>)}
@@ -32,6 +37,27 @@ export function RiderIncidents({ riderId, reasons }: { riderId: string; reasons:
       ) : <p role="status">{sim.pending_proposal ? "Dispatcher review in progress." : "No eligible simulated stops."}</p>}
     </section>
   );
+}
+
+function RouteChanges({ orders, revision, pending }: { orders: string[]; revision?: number; pending: boolean }) {
+  const previous = useRef({ orders, revision, pending });
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    const old = previous.current;
+    if (pending) {
+      setMessage("");
+      previous.current = { ...old, pending };
+      return;
+    }
+    if (revision !== old.revision || old.pending) {
+      const added = orders.filter(id => !old.orders.includes(id));
+      const removed = old.orders.filter(id => !orders.includes(id));
+      setMessage(["Simulated route updated", added.length && "Added " + added.join(", "),
+        removed.length && "Removed or transferred " + removed.join(", ")].filter(Boolean).join(" · "));
+    }
+    previous.current = { orders, revision, pending };
+  }, [orders, revision, pending]);
+  return <p role="status" className="text-teal-800">{message}</p>;
 }
 
 function ReportForm({ riderId, reasons, batch, simulation, orders, edges }: {

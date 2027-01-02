@@ -27,6 +27,7 @@ import {
 } from "@/hooks/useRaahi";
 import { api, ApiError } from "@/lib/api";
 import { isSimulationSnapshot, newestSimulationSnapshot } from "@/lib/simSnapshot";
+import { IncidentInbox } from "@/components/IncidentInbox";
 import { formatInr, getRiderColor } from "@/lib/utils";
 import type { SimulationStateResponse } from "@/types/raahi";
 import { RouteMap } from "@/components/RouteMap";
@@ -189,6 +190,7 @@ export default function LiveOperationsPage() {
   }, [sim?.status, batchId, qc]);
 
   const applySimResponse = (nextSim: SimulationStateResponse) => {
+    void qc.invalidateQueries({ queryKey: ["incidents"] });
     qc.setQueryData<SimulationStateResponse>(["simState", nextSim.batch_id],
       (previous) => newestSimulationSnapshot(previous, nextSim));
   };
@@ -691,6 +693,8 @@ export default function LiveOperationsPage() {
 
         {/* Right Column: Disruption Control Centre + Proposed Plan A/B/C Preview */}
         <div className="xl:col-span-5 space-y-4">
+          {sim && health?.dataset_kind !== "custom" && <IncidentInbox key={sim.sim_id} sim={sim}
+            apply={applySimResponse} busy={busy} begin={beginAction} end={endAction} />}
           <Card>
             <CardHeader className="py-2.5">
               <CardTitle className="flex items-center gap-2">
@@ -966,6 +970,20 @@ export default function LiveOperationsPage() {
                 <Badge variant="amber">Pending Dispatcher Review</Badge>
               </CardHeader>
               <CardContent className="space-y-3 text-xs">
+                {prop.incident_changes && <div className="space-y-2">
+                  <p className="font-semibold">{prop.incident_affected?.length} affected · {prop.service_recovery?.rescued_orders ?? 0} recovered · {prop.scenario_c.unassigned_orders} unassigned</p>
+                  <p>{prop.scenario_c.unassigned_orders ? "Partial recovery" : "All outstanding parcels covered"} · {prop.explanation.reason}</p>
+                  <p>{prop.explanation.constraints_considered.join(" · ")}</p>
+                  {prop.handover_orders.length > 0 && <p className="text-amber-900">Physical handover required · {prop.handover_orders.join(", ")}. Approval records a simulated transfer only.</p>}
+                  <div className="max-h-52 overflow-auto rounded border bg-white p-2">
+                    <table className="w-full">
+                      <thead><tr className="text-left"><th>Parcel</th><th>Before</th><th>Proposed</th></tr></thead>
+                      <tbody>{prop.incident_changes.map(row => <tr key={row.order_id}>
+                        <td>{row.order_id}</td><td>{row.before.join(" · ")}</td><td>{row.after?.join(" · ") ?? "Unassigned"}</td>
+                      </tr>)}</tbody>
+                    </table>
+                  </div>
+                </div>}
                 {prop.operational_exception && (
                   <div className="rounded-md border border-red-300 bg-red-50 p-2.5 text-red-900">
                     <div className="font-semibold flex items-center gap-1">
@@ -1140,7 +1158,7 @@ export default function LiveOperationsPage() {
                     onClick={() => handleProposalAction("accept")}
                     disabled={busy || staleProposal}
                   >
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Accept Revised Plan
+                    <CheckCircle2 className="h-3.5 w-3.5" /> {busy ? "Working…" : "Accept Revised Plan"}
                   </Button>
                   <Button
                     size="sm"
