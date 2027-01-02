@@ -10,6 +10,7 @@ import {
   useHealth,
 } from "@/hooks/useRaahi";
 import { api, ApiError } from "@/lib/api";
+import { RiderIncidents } from "@/components/RiderIncidents";
 import { formatInr } from "@/lib/utils";
 import {
   Badge,
@@ -130,6 +131,7 @@ export default function RiderViewPage() {
         This legacy manifest is read-only for a real GPS batch. Use the authenticated rider view to report outcomes.
       </p>}
 
+      {activeRider && !realGpsBatch && <RiderIncidents riderId={activeRider.rider_id} reasons={FAILURE_REASONS} />}
       {activeRider && <section aria-label="Selected rider progress" className="rounded-xl bg-slate-900 p-4 text-white">
         <div className="flex items-center justify-between gap-2">
           <div><p className="text-xs text-slate-300">Rider {activeRider.rider_id}</p><h2 className="text-lg font-semibold">Delivery progress</h2></div>

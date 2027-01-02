@@ -647,6 +647,7 @@ export interface SimTimelineEvent {
 }
 
 export interface SimulationStateResponse {
+  current_stops?: { rider_id: string; sequence: number; entrance_id: string; eta: string; order_ids: string[]; from_loc: string | null }[];
   snapshot_revision?: string;
   disruption_count?: number;
   order_statuses?: Record<string, string>;

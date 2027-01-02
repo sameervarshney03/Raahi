@@ -1,0 +1,116 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useSimState } from "@/hooks/useRaahi";
+import { api } from "@/lib/api";
+import { categories, type Category, type Report } from "@/lib/incidents";
+import { Button } from "@/components/ui/primitives";
+
+const field = "block w-full rounded border border-slate-300 bg-white p-2 text-sm";
+
+export function RiderIncidents({ riderId, reasons }: { riderId: string; reasons: string[] }) {
+  const { data: sim, isError } = useSimState();
+  const rider = sim?.riders.find(r => r.rider_id === riderId);
+  if (!sim || !rider) return <p role="status">{isError ? "Simulation unavailable." : "Loading simulated route…"}</p>;
+  const stops = (sim.current_stops ?? []).filter(s => s.rider_id === riderId);
+  const edges = stops.filter(s => s.from_loc);
+  const eligible = rider.available && stops.length > 0;
+  return (
+    <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
+      <h2 className="font-semibold">Simulated current route · {riderId}</h2>
+      <p className="text-slate-600">{rider.available ? `Next: ${rider.next_destination} · ${rider.next_eta_ist} local time` : "Rider offline"}</p>
+      <ol className="space-y-1 text-xs">
+        {stops.map(s => <li key={s.sequence}>#{s.sequence} · {s.entrance_id} · {s.eta} · {s.order_ids.join(", ")}</li>)}
+      </ol>
+      {eligible && !sim.pending_proposal ? (
+        <details>
+          <summary className="cursor-pointer font-semibold text-teal-800">Report an operational issue</summary>
+          <ReportForm key={sim.sim_id + riderId} reasons={reasons} riderId={riderId}
+            batch={sim.batch_id} simulation={sim.sim_id} orders={stops.flatMap(s => s.order_ids)} edges={edges} />
+        </details>
+      ) : <p role="status">{sim.pending_proposal ? "Dispatcher review in progress." : "No eligible simulated stops."}</p>}
+    </section>
+  );
+}
+
+function ReportForm({ riderId, reasons, batch, simulation, orders, edges }: {
+  riderId: string; reasons: string[]; batch: string; simulation: string; orders: string[];
+  edges: { from_loc: string | null; entrance_id: string }[];
+}) {
+  const client = useQueryClient();
+  const [category, setCategory] = useState<Category>("vehicle_breakdown");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const attempt = useRef<{ signature: string; key: string } | null>(null);
+  const needsOrder = category === "customer_unavailable" || category === "failed_delivery";
+  return (
+    <form className="mt-3 grid gap-3" onSubmit={async event => {
+      event.preventDefault();
+      if (busy) return;
+      const form = new FormData(event.currentTarget);
+      const data = Object.fromEntries([...form].filter(([, value]) => value !== ""));
+      const edge = edges[Number(form.get("edge"))];
+      delete data.edge;
+      const payload = {
+        ...data, category, rider_id: riderId, batch_id: batch, simulation_id: simulation,
+        description: String(data.description ?? ""),
+        ...(category === "road_closure" && edge ? { from_loc: edge.from_loc!, to_loc: edge.entrance_id } : {}),
+      };
+      const signature = JSON.stringify(payload);
+      if (attempt.current?.signature !== signature) attempt.current = { signature, key: crypto.randomUUID() };
+      setBusy(true);
+      setMessage("");
+      try {
+        const incident = await api.reportIncident({ ...payload, idempotency_key: attempt.current.key } satisfies Report);
+        setMessage(`Reported to dispatch · ${incident.incident_id}`);
+        void client.invalidateQueries({ queryKey: ["incidents"] });
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : "Unable to report issue.");
+      } finally {
+        setBusy(false);
+      }
+    }}>
+      <fieldset disabled={busy} className="grid gap-3">
+        <label>Incident category
+          <select className={field} value={category} onChange={event => {
+            setCategory(event.target.value as Category);
+            setMessage("");
+          }}>
+            {Object.entries(categories).map(([key, label]) => <option key={key} value={key} disabled={key === "road_closure" && !edges.length}>{label}</option>)}
+          </select>
+        </label>
+        {needsOrder && <label>Assigned order
+          <select name="order_id" required className={field} defaultValue="">
+            <option value="">Select an order</option>
+            {orders.map(id => <option key={id}>{id}</option>)}
+          </select>
+        </label>}
+        {category === "failed_delivery" && <label>Failure reason
+          <select name="failure_reason" required className={field} defaultValue="">
+            <option value="">Select a reason</option>
+            {reasons.map(reason => <option key={reason}>{reason}</option>)}
+          </select>
+        </label>}
+        {category === "road_closure" && <label>Simulated road segment
+          <select name="edge" required className={field} defaultValue="">
+            <option value="">Select a segment</option>
+            {edges.map((edge, i) => <option key={i} value={i}>{edge.from_loc} → {edge.entrance_id}</option>)}
+          </select>
+        </label>}
+        {category === "customer_unavailable" && <>
+          <p className="text-xs text-slate-600">Suggested local window, if known. Dispatch must verify availability before planning.</p>
+          <div className="grid grid-cols-2 gap-2">
+            <label>Start<input className={field} type="time" name="new_start_ist" /></label>
+            <label>End<input className={field} type="time" name="new_end_ist" /></label>
+          </div>
+        </>}
+        <label>Optional note (no personal information)
+          <input name="description" maxLength={160} className={field} />
+        </label>
+        <Button type="submit" variant="primary" disabled={busy}>{busy ? "Sending…" : "Submit incident"}</Button>
+      </fieldset>
+      <p role="status" className="text-teal-800">{message}</p>
+    </form>
+  );
+}
