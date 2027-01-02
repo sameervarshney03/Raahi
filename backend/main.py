@@ -126,6 +126,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
                 or (path.startswith("/api/v1/regions/") and path.endswith("/load"))
                 or path.endswith("/settings")
                 or path.startswith("/api/v1/disruptions/")
+                or path.startswith("/api/v1/incidents/") and path.endswith("/propose-recovery")
                 or (path.startswith("/api/v1/customer/track/") and path.endswith("/action"))
             )
             if request.method in {"POST", "PATCH"} and is_expensive:
@@ -140,7 +141,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     @app.middleware("http")
     async def prevent_gps_response_cache(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith("/api/v1/gps/"):
+        if request.url.path.startswith(("/api/v1/gps/", "/api/v1/incidents")):
             response.headers["Cache-Control"] = "no-store, private"
             response.headers["Pragma"] = "no-cache"
         return response

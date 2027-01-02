@@ -9,6 +9,8 @@ import os
 import pickle
 import threading
 import uuid
+import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from functools import lru_cache
@@ -18,6 +20,7 @@ from typing import Any
 import pandas as pd
 
 from backend.config import is_public_demo
+from backend.services import incidents
 from raahi.address_intelligence import review_address_pins
 
 from raahi.benchmarks import (
@@ -154,6 +157,8 @@ class RaahiService:
         self._active_job_keys: dict[str, str] = {}
         self._risk_cache: dict[tuple[float | None, float], tuple[RiskModelBundle, dict[str, float]]] = {}
         self._active_sim: SimulationState | None = None
+        self._incident_requests: deque[float] = deque()
+        self._closed = False
         self._snapshot_sequencer = SimulationSnapshotSequencer()
         if reset_public_demo and is_public_demo():
             self.storage.reset_demo_state()
@@ -162,6 +167,7 @@ class RaahiService:
     def close(self) -> None:
         """Release worker threads and transient in-memory state when a session expires or shuts down."""
         with self._lock:
+            self._closed = True
             self._active_sim = None
             self._jobs.clear()
             self._active_job_keys.clear()
@@ -1109,6 +1115,45 @@ class RaahiService:
             self._persist_sim(state)
             return self._snapshot_sequencer.capture(view)
 
+    def incident_request(self, *, report=None, incident_id=None, action=None, decision=None):
+        with self._lock:
+            if self._closed:
+                raise ValueError("Session expired. Reload the simulation.")
+            state = self._active_sim
+            if state is None or state.batch_id != self.storage.get_active_batch_id():
+                state = self.get_or_init_simulation()
+            if self.storage.get_batch_source_label(state.batch_id) == "csv_upload":
+                raise ValueError("Incident reporting is available only for simulated scenarios.")
+            if report is None and action is None:
+                if incident_id:
+                    return incidents.public(incidents.find(state, incident_id))
+                return [incidents.public(item) for item in reversed(state.incidents.values())]
+            staged = copy.deepcopy(state)
+            if report is not None:
+                if is_public_demo():
+                    now = time.monotonic()
+                    while self._incident_requests and self._incident_requests[0] <= now - 60:
+                        self._incident_requests.popleft()
+                    if len(self._incident_requests) >= 10:
+                        from fastapi import HTTPException
+                        raise HTTPException(429, "Report limit reached. Retry in a minute.")
+                    self._incident_requests.append(now)
+                result = incidents.submit(staged, report)
+            else:
+                if action == "propose-recovery":
+                    advance_clock_wall(staged)
+                    settle_and_evaluate_simulation(staged)
+                result = {"incident": incidents.act(staged, incident_id, action, decision, self._incident_recovery)}
+                if action == "propose-recovery":
+                    result["simulation"] = self._snapshot_sequencer.capture(settle_and_evaluate_simulation(staged))
+            self._persist_sim(staged)
+            self._active_sim = staged
+            return result
+
+    def _incident_recovery(self, state, event, params):
+        rb, _ = self.get_risk_bundle(state.settings.failure_prevalence_target, state.settings.review_threshold)
+        return trigger_disruption(state, rb, event, params)["proposal"]
+
     def trigger_sim_disruption(
         self,
         event_type: str,
@@ -1126,16 +1171,22 @@ class RaahiService:
 
     def accept_sim_proposal(self, proposal_id: str | None = None) -> dict[str, Any]:
         with self._lock:
-            state = self.get_or_init_simulation()
+            state = copy.deepcopy(self.get_or_init_simulation())
             res = accept_pending_proposal(state, proposal_id)
+            incidents.finish(state, res["proposal_id"], True)
             state.route_geometries = self._collect_route_geoms_for_sim(state.active_plan, state.settings)
-            return self._versioned_simulation_result(res, state)
+            result = self._versioned_simulation_result(res, state)
+            self._active_sim = state
+            return result
 
     def reject_sim_proposal(self, proposal_id: str | None = None) -> dict[str, Any]:
         with self._lock:
-            state = self.get_or_init_simulation()
+            state = copy.deepcopy(self.get_or_init_simulation())
             res = reject_pending_proposal(state, proposal_id)
-            return self._versioned_simulation_result(res, state)
+            incidents.finish(state, res["proposal_id"], False)
+            result = self._versioned_simulation_result(res, state)
+            self._active_sim = state
+            return result
 
     def restore_sim_previous_plan(self) -> dict[str, Any]:
         with self._lock:
@@ -1213,6 +1264,8 @@ class RaahiService:
             rb, _ = self.get_risk_bundle(state.settings.failure_prevalence_target, state.settings.review_threshold)
             if state.settings.region_id != "bengaluru":
                 raise ValueError("Guided demo is only supported on the original Bengaluru scenario.")
+            if step_num != 1 and any(i["status"] == "proposal_pending" for i in state.incidents.values()):
+                raise ValueError("Review the incident proposal before continuing the guided demo.")
             res = execute_demo_step(self, state, rb, step_num)
             # Notice step 1 may reset _active_sim to a new SimulationState
             cur = self.get_or_init_simulation()

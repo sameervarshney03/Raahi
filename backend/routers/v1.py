@@ -16,6 +16,7 @@ from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from backend.config import is_csv_upload_allowed, is_public_demo
+from backend.routers.incidents import router as incident_router
 from backend.gps import gps_available, require_gps_role, validate_timestamp
 from backend.schemas.api import (
     BusinessRoiRequest,
@@ -60,6 +61,7 @@ from raahi.amazon_evidence import amazon_evidence
 from raahi.amazon_routing_evidence import amazon_routing_evidence
 
 router = APIRouter(prefix="/api/v1", tags=["Raahi API v1"])
+router.include_router(incident_router)
 
 
 def get_service(request: Request) -> RaahiService:

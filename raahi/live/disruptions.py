@@ -212,6 +212,8 @@ def trigger_disruption(
     # publish anything to the live state. The service holds its simulation lock
     # during this operation; a failed request leaves the existing proposal,
     # rider custody, costs, and idempotency keys intact for a clean retry.
+    if state.pending_proposal and any(item["status"] == "proposal_pending" for item in state.incidents.values()):
+        raise ValueError("Decide the pending incident proposal first.")
     staged = copy.deepcopy(state)
     result = _apply_disruption(staged, rb, event_type, params)
     if idempotency_key:

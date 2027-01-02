@@ -6,6 +6,7 @@ import math
 from typing import Any
 
 from raahi.costs import compute_labour_cost_rs
+from raahi.live.models import current_stops
 from raahi.live.models import SimulationState, append_timeline_event, previous_plan_restore_block_reason, respects_rescheduled_window, physical_parcel_ids, live_scheduled_stops, unresolved_live_order_ids
 from raahi.models import RiderRoute, RouteStop, seconds_to_ist
 from raahi.travel import classify_routing_mode, haversine_metres
@@ -531,6 +532,7 @@ def settle_and_evaluate_simulation(state: SimulationState) -> dict[str, Any]:
                                         if ost.status == "unassigned" and ost.awaiting_hub_pickup),
         "riders": riders_telemetry,
         "stop_markers": stop_markers,
+        "current_stops": current_stops(state),
         "active_disruptions": {
             "traffic_multipliers": state.traffic_multipliers,
             "road_closures": state.road_closures,

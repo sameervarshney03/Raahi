@@ -163,6 +163,25 @@ class SimulationState:
     processed_event_keys: list[str] = field(default_factory=list)
     demo_mode_step: int = 0
     event_seq: int = 0
+    incidents: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+def current_stops(state: SimulationState) -> list[dict[str, Any]]:
+    """Only executable stops, with the actual incoming edge in the rolling plan."""
+    scheduled = live_scheduled_stops(state)
+    result = []
+    for route in state.active_plan.routes:
+        previous = state.settings.depot_id
+        for stop in route.stops:
+            orders = [oid for oid in stop.order_ids if scheduled.get(oid) is stop]
+            target = stop.entrance_id
+            valid = previous != target and previous in state.base_matrix.coords and target in state.base_matrix.coords
+            if orders:
+                result.append(dict(rider_id=route.rider_id, sequence=stop.sequence, entrance_id=target,
+                                   eta=seconds_to_ist(stop.service_start_s), order_ids=orders,
+                                   from_loc=previous if valid else None))
+            previous = target
+    return result
 
 
 def previous_plan_restore_block_reason(state: SimulationState) -> str | None:
@@ -436,6 +455,7 @@ def serialize_sim_state(state: SimulationState) -> dict[str, Any]:
         "processed_event_keys": state.processed_event_keys[-200:],
         "demo_mode_step": state.demo_mode_step,
         "event_seq": state.event_seq,
+        "incidents": state.incidents,
     }
 
 
@@ -473,4 +493,5 @@ def deserialize_sim_state(raw: dict[str, Any]) -> SimulationState:
         processed_event_keys=list(raw.get("processed_event_keys", [])),
         demo_mode_step=int(raw.get("demo_mode_step", 0)),
         event_seq=int(raw.get("event_seq", 0)),
+        incidents=dict(raw.get("incidents", {})),
     )

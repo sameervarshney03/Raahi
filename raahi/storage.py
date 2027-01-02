@@ -386,6 +386,8 @@ class RaahiStorage:
         with self._tx() as conn:
             self.save_batch(batch_id, batch_name, orders, settings, source_label,
                             set_active=True, _connection=conn)
+            # A reload can reuse the same batch ID. Never resume its previous simulation.
+            conn.execute("INSERT OR REPLACE INTO app_state (key, value) VALUES ('active_sim_id', '')")
             return self.save_plan_snapshot(batch_id, trigger_reason, settings, orders,
                                            plans, contact_count, _connection=conn)
 
@@ -562,7 +564,7 @@ class RaahiStorage:
         with self._tx() as conn:
             row = conn.execute("SELECT value FROM app_state WHERE key = 'active_sim_id'").fetchone()
             if row:
-                return str(row["value"])
+                return str(row["value"]) or None
             latest = conn.execute("SELECT sim_id FROM simulations ORDER BY updated_at_ist DESC LIMIT 1").fetchone()
             return str(latest["sim_id"]) if latest else None
 
