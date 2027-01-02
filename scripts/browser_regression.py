@@ -36,6 +36,7 @@ PAGES = ["/", "/routes", "/live", "/orders", "/risk", "/consolidation", "/simula
 demo_dir = tempfile.TemporaryDirectory(prefix="raahi-browser-")
 demo_db = Path(demo_dir.name) / "demo.sqlite3"
 api_env = {**os.environ, "RAAHI_PUBLIC_DEMO": "1", "RAAHI_DB_PATH": str(demo_db),
+           "RAAHI_ALLOW_CSV_UPLOADS": "1",
            "RAAHI_PRIVATE_ACCESS": "0", "RAAHI_GPS_ENABLED": "0", "RAAHI_OFFLINE_DEMO": "0",
            "RAAHI_CORS_ORIGINS": BASE}
 web_env = {**os.environ, "NEXT_PUBLIC_API_BASE_URL": API, "NEXT_TELEMETRY_DISABLED": "1"}
@@ -84,7 +85,8 @@ def verify_page(page, route: str) -> None:
 with sync_playwright() as playwright:
     chrome = str(CHROME)
     disabled = playwright.chromium.launch(executable_path=chrome, headless=True, args=["--disable-webgl"])
-    from scripts.incident_browser import verify_incidents
+    from scripts.incident_browser import verify_incidents, verify_batch_switch
+    verify_batch_switch(disabled, BASE)
     verify_incidents(disabled, BASE)
     if "--incidents-only" in sys.argv:
         disabled.close()

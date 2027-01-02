@@ -1,5 +1,50 @@
 """Exercise the three dispatcher demonstrations against the local synthetic demo."""
+from pathlib import Path
+
 from playwright.sync_api import expect
+
+
+def verify_batch_switch(browser, base):
+    """Keep both incident tabs open during an upload and a return to the demo."""
+    context = browser.new_context()
+    context.route("https://**", lambda route: route.abort())
+    rider, live, orders = [context.new_page() for _ in range(3)]
+    conflicts = []
+
+    def check_response(response):
+        if response.url.endswith("/api/v1/incidents") and response.status == 409:
+            conflicts.append(response.status)
+
+    for page, path in ((rider, "/rider"), (live, "/live"), (orders, "/orders")):
+        page.on("response", check_response)
+        page.goto(base + path)
+    report = rider.get_by_text("Report an operational issue")
+    inbox = live.get_by_text("Simulated rider incidents")
+    expect(report).to_be_visible(timeout=30000)
+    expect(inbox).to_be_visible(timeout=30000)
+    sample = Path(__file__).resolve().parents[1] / "data/demo/sample_20_orders.csv"
+    expect(orders.get_by_test_id("browse-csv-button")).to_be_enabled(timeout=30000)
+    orders.get_by_test_id("csv-file-input").set_input_files(sample)
+    with orders.expect_response(lambda r: r.url.endswith("/orders/address-review") and r.request.method == "POST") as review:
+        orders.get_by_role("button", name="Review address pins").click()
+    assert review.value.ok, review.value.status
+    if review.value.json()["needs_review"]:
+        orders.get_by_label("I reviewed these warnings", exact=False).check(timeout=20000)
+    orders.get_by_test_id("confirm-upload-btn").click(timeout=20000)
+    expect(orders.get_by_test_id("reset-demo-dataset-btn")).to_be_visible(timeout=30000)
+    for page in (rider, live):
+        expect(page.get_by_test_id("dataset-badge")).to_contain_text("Custom CSV · 20 orders", timeout=15000)
+    expect(report).to_have_count(0)
+    expect(inbox).to_have_count(0)
+    orders.get_by_test_id("reset-demo-dataset-btn").click()
+    orders.get_by_test_id("confirm-reset-demo-btn").click()
+    for page in (rider, live):
+        expect(page.get_by_test_id("dataset-badge")).to_contain_text("60 orders", timeout=20000)
+    expect(report).to_be_visible(timeout=20000)
+    expect(inbox).to_be_visible(timeout=20000)
+    assert len(conflicts) <= 2, f"Repeated stale inbox polling: {len(conflicts)} responses"
+    context.close()
+    print(f"PASS: three-tab CSV upload and reset, {len(conflicts)} incident conflicts", flush=True)
 
 
 def verify_incidents(browser, base):

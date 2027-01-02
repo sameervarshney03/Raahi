@@ -127,7 +127,7 @@ export type PrivateSession = { enabled: boolean; role: "dispatcher" | "rider" | 
 export type PrivateManifest = { batch_id: string; snapshot_id: string; rider_id: string; riders: RiderAssignment[] };
 
 export const api = {
-  incidents: () => fetchJson<import("./incidents").Incident[]>("/api/v1/incidents"),
+  incidents: (signal?: AbortSignal) => fetchJson<import("./incidents").Incident[]>("/api/v1/incidents", { signal }),
   reportIncident: (report: import("./incidents").Report) =>
     fetchJson<import("./incidents").Incident>("/api/v1/incidents", {
       method: "POST", body: JSON.stringify(report),

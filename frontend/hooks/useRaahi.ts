@@ -1,8 +1,8 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
-import { refreshBatchCache, retainBatchData } from "@/lib/batchCache";
+import { api, ApiError } from "@/lib/api";
+import { notifyBatchChange, refreshBatchCache, retainBatchData } from "@/lib/batchCache";
 import { isSimulationSnapshot, newestSimulationSnapshot, simulationPollInterval } from "@/lib/simSnapshot";
 import type { SimulationStateResponse } from "@/types/raahi";
 
@@ -14,7 +14,10 @@ export function useInvalidateAllRaahi() {
 /** Clear batch-dependent caches even when a reset reuses an earlier batch ID. */
 export function useRefreshBatchRaahi() {
   const qc = useQueryClient();
-  return () => refreshBatchCache(qc);
+  return () => {
+    notifyBatchChange();
+    return refreshBatchCache(qc);
+  };
 }
 
 export function useHealth() {
@@ -130,12 +133,23 @@ export function useBenchmarks() {
 
 export function useIncidents(simulationId?: string) {
   const { ready, batchId } = useApiContext();
+  const client = useQueryClient();
   return useQuery({
     queryKey: ["incidents", simulationId, batchId],
-    queryFn: async () => (await api.incidents()).filter(item => item.simulation_id === simulationId),
+    queryFn: async ({ signal }) => {
+      try {
+        return (await api.incidents(signal)).filter(item => item.simulation_id === simulationId);
+      } catch (error) {
+        // A batch switch may race an in-flight request or a missed storage event.
+        if (error instanceof ApiError && error.status === 409) {
+          void client.invalidateQueries({ queryKey: ["health"] });
+        }
+        throw error;
+      }
+    },
     enabled: ready && !!simulationId,
-    refetchInterval: 3000,
-    retry: 1,
+    refetchInterval: query => query.state.error instanceof ApiError && query.state.error.status === 409 ? false : 3000,
+    retry: (count, error) => count < 1 && !(error instanceof ApiError && error.status === 409),
   });
 }
 
