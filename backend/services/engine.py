@@ -489,7 +489,8 @@ class RaahiService:
                 ctx = self.get_active_context()
                 orders = [replace(o, confirmed_start_s=None, confirmed_end_s=None) for o in ctx["orders"]]
                 settings = ctx["settings"]
-                src = ctx["meta"]["source_label"] if settings.region_id != "bengaluru" else "cloned_scenario"
+                # A clone retains its input data, including restrictions on uploaded orders.
+                src = ctx["meta"]["source_label"]
             elif fixture == "three_parcel":
                 orders = three_parcel_fixture_orders()
                 settings = ScenarioSettings(solver_seed=seed)

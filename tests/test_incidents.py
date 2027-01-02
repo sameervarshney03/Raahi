@@ -43,6 +43,55 @@ def test_validation_and_session_boundary(demo):
         assert client.request(method, INBOX, json=report).status_code == 400
 
 
+def test_upload_provenance_survives_cloning(demo, monkeypatch):
+    client, sim, _, report = demo
+    monkeypatch.setenv("RAAHI_ALLOW_CSV_UPLOADS", "1")
+    sample = client.get(API + "/orders/sample").content
+    assert client.post(API + "/orders/upload", files={"file": ("sample.csv", sample)}).status_code == 200
+    for index in range(3):
+        if index:
+            clone = client.post(API + "/scenarios", json={"batch_name": f"Clone {index}", "fixture": "clone_active"})
+            assert clone.status_code == 200
+        health = client.get(API + "/health").json()
+        assert (health["dataset_kind"], health["source_label"]) == ("custom", "csv_upload")
+        current = client.get(API + "/sim/state").json()
+        payload = {**report, "batch_id": current["batch_id"], "simulation_id": current["sim_id"],
+                   "rider_id": current["current_stops"][0]["rider_id"]}
+        assert client.get(INBOX).status_code == 409
+        assert client.post(INBOX, json=payload).status_code == 409
+    assert client.post(API + "/demo/reset").status_code == 200
+    assert client.get(API + "/health").json()["dataset_kind"] == "synthetic"
+    assert client.get(INBOX).json() == []
+
+
+def test_incident_notes_reject_contact_details_without_echo(demo):
+    client, _, _, report = demo
+    for note in ("contact example@example.com", "Call +91 (98765) 43210", "Phone 555-0100", "example＠example.com"):
+        result = client.post(INBOX, json={**report, "description": note})
+        assert result.status_code == 422
+        assert "phone numbers" in result.json()["detail"]
+        assert note not in result.text
+    assert client.get(INBOX).json() == []
+    note = "Vehicle stopped near gate 3 at 10:30."
+    assert client.post(INBOX, json={**report, "description": note}).json()["description"] == note
+
+
+def test_incident_openapi_and_streaming_body_limit(demo):
+    client, _, _, report = demo
+    paths = client.get("/openapi.json").json()["paths"]
+    body = paths[INBOX]["post"]["requestBody"]
+    assert body["required"]
+    schema = body["content"]["application/json"]["schema"]
+    assert set(schema["required"]) == set(report)
+    assert schema["properties"]["description"]["maxLength"] == 160
+    assert len(schema["properties"]["category"]["enum"]) == 4
+    action = paths[INBOX + "/{incident_id}/{action}"]["post"]["requestBody"]
+    assert not action["required"]
+    assert "confirmed" in action["content"]["application/json"]["schema"]["properties"]
+    assert client.post(INBOX, content=iter([b" " * 1024, b" " * 1025])).status_code == 413
+    assert client.get(INBOX).json() == []
+
+
 def test_duplicate_and_isolation(demo):
     client, sim, _, report = demo
     with ThreadPoolExecutor(2) as pool:

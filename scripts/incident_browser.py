@@ -27,13 +27,23 @@ def verify_incidents(browser, base):
         live.get_by_role("button", name="Restart simulation").click()
         expect(live.get_by_text(previous, exact=True)).to_have_count(0, timeout=20000)
         expect(live.get_by_text("No matching incidents.")).to_be_visible(timeout=20000)
+        # Switching riders can also clear the route update message. Wait for
+        # the rider tab to receive the dispatcher's new simulation before reporting.
+        current = live.get_by_text("ID: SIM_", exact=False).inner_text().split()[-1]
+        rider.wait_for_event("response", predicate=lambda response: (
+            response.url.endswith("/api/v1/sim/state") and response.ok
+            and response.json()["sim_id"] == current
+        ), timeout=20000)
         expect(rider.get_by_text("Simulated route updated", exact=False)).to_have_count(0, timeout=20000)
         expect(report).to_be_visible(timeout=20000)
         if not submit.is_visible():
             report.click()
 
     def calculate():
-        submit.click()
+        with rider.expect_response(lambda response: response.url.endswith("/api/v1/incidents")
+                                   and response.request.method == "POST") as submission:
+            submit.click()
+        assert submission.value.ok, submission.value.status
         rider.get_by_text("Reported to dispatch", exact=False).wait_for()
         expect(live.get_by_text("1 unresolved · 1 new")).to_be_visible(timeout=15000)
         live.get_by_label("Filter incidents").select_option("New")
@@ -59,6 +69,11 @@ def verify_incidents(browser, base):
     submit.click()
     rider.get_by_text("Report blocked for test").wait_for()
     rider.unroute("**/api/v1/incidents")
+    note = rider.locator('input[name="description"]')
+    note.fill("contact example@example.com")
+    submit.click()
+    expect(rider.get_by_text("Remove email addresses and phone numbers", exact=False)).to_be_visible()
+    note.fill("Vehicle stopped near gate 3")
     calculate()
     live.get_by_role("button", name="Accept Revised Plan").click()
     expect(inbox).to_contain_text("recovery accepted", timeout=30000)
@@ -66,6 +81,8 @@ def verify_incidents(browser, base):
     expect(rider.get_by_text("Rider offline", exact=True)).to_be_visible(timeout=15000)
     live.reload()
     expect(inbox).to_contain_text("recovery accepted", timeout=20000)
+    expect(inbox).to_contain_text("Recovery required")
+    expect(live.get_by_text("1 unresolved · 0 new")).to_be_visible()
     print("PASS: mobile form, validation, API error, breakdown, approval, route update and refresh", flush=True)
     reset()
     category.select_option("customer_unavailable")
@@ -83,6 +100,10 @@ def verify_incidents(browser, base):
     assert "16:00" <= eta <= "17:30"
     live.get_by_role("button", name="Accept Revised Plan").click()
     expect(inbox).to_contain_text("recovery accepted", timeout=30000)
+    expect(live.get_by_text("0 unresolved · 0 new")).to_be_visible()
+    live.get_by_label("Filter incidents").select_option("Awaiting action")
+    expect(live.get_by_text("No matching incidents.")).to_be_visible()
+    live.get_by_label("Filter incidents").select_option("All")
     updated = rider.locator("ol li").filter(has_text=parcel)
     if destination != "R2":
         expect(updated).to_have_count(0, timeout=15000)

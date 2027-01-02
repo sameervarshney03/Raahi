@@ -1,6 +1,8 @@
+import re
+import unicodedata
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 Identifier = Annotated[str, StringConstraints(min_length=1, max_length=100, pattern=r"^[^\s\x00-\x1f]+$")]
 Clock = Annotated[str, StringConstraints(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
@@ -43,6 +45,15 @@ class IncidentDetails(BaseModel):
 
 class Report(IncidentDetails):
     idempotency_key: Annotated[str, StringConstraints(min_length=8, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")]
+
+    @field_validator("description")
+    @classmethod
+    def reject_contact_details(cls, value: str) -> str:
+        # Check only new submissions so older stored history remains readable.
+        note = unicodedata.normalize("NFKC", value)
+        if "@" in note or re.search(r"\d(?:[\s().+\-/]*\d){6}", note):
+            raise ValueError("Remove email addresses and phone numbers from the incident note.")
+        return value
 
 
 class Decision(BaseModel):

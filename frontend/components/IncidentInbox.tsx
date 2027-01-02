@@ -32,7 +32,7 @@ export function IncidentInbox({ sim, apply, busy, begin, end }: Props) {
   const [error, setError] = useState("");
   const items = data ?? [];
   const incoming = items.filter(filters.New).length;
-  const unresolved = items.filter(i => !["dismissed", "expired"].includes(i.status)).length;
+  const unresolved = items.filter(filters["Awaiting action"]).length;
   const review = () => document.querySelector('[data-testid="pending-proposal-card"]')?.scrollIntoView({ block: "start" });
 
   async function act(item: Incident, action: IncidentAction, decision = {}) {
