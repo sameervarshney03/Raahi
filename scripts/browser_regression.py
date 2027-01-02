@@ -11,6 +11,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from urllib.request import urlopen
@@ -32,16 +33,23 @@ CHROME = Path("C:/Program Files/Google/Chrome/Application/chrome.exe")
 PAGES = ["/", "/routes", "/live", "/orders", "/risk", "/consolidation", "/simulator", "/business", "/rider", "/benchmarks"]
 
 
-demo_db = ROOT / "tmp_browser_regression.sqlite3"
-for suffix in ("", "-wal", "-shm"):
-    Path(str(demo_db) + suffix).unlink(missing_ok=True)
+demo_dir = tempfile.TemporaryDirectory(prefix="raahi-browser-")
+demo_db = Path(demo_dir.name) / "demo.sqlite3"
 api_env = {**os.environ, "RAAHI_PUBLIC_DEMO": "1", "RAAHI_DB_PATH": str(demo_db),
            "RAAHI_PRIVATE_ACCESS": "0", "RAAHI_GPS_ENABLED": "0", "RAAHI_OFFLINE_DEMO": "0",
            "RAAHI_CORS_ORIGINS": BASE}
 web_env = {**os.environ, "NEXT_PUBLIC_API_BASE_URL": API, "NEXT_TELEMETRY_DISABLED": "1"}
 api_process = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", api_port, "--no-access-log"], cwd=ROOT, env=api_env)
 web_process = subprocess.Popen(["node", str(ROOT / "frontend/node_modules/next/dist/bin/next"), "dev", "--hostname", "127.0.0.1", "--port", web_port], cwd=ROOT / "frontend", env=web_env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
-atexit.register(lambda: [process.terminate() for process in (web_process, api_process) if process.poll() is None])
+
+
+@atexit.register
+def cleanup():
+    for process in (web_process, api_process):
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
+    demo_dir.cleanup()
 
 
 def wait_for(url: str) -> None:
