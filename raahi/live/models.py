@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal
 
 from raahi.models import (
@@ -63,6 +63,7 @@ class LiveOrderState:
     landmark_note: str = ""
     security_desk_authorized: bool = False
     confirmed_window_ist: str | None = None
+    availability_source: str | None = None
 
 
 @dataclass
@@ -175,13 +176,29 @@ def current_stops(state: SimulationState) -> list[dict[str, Any]]:
         for stop in route.stops:
             orders = [oid for oid in stop.order_ids if scheduled.get(oid) is stop]
             target = stop.entrance_id
-            valid = previous != target and previous in state.base_matrix.coords and target in state.base_matrix.coords
+            source = stop.incoming_from_loc
+            # Legacy original plans have no leg metadata. After a disruption,
+            # do not invent a depot/previous-stop origin for a rolling route.
+            if source is None and state.disruption_count == 0:
+                source = previous
+            valid = source != target and source in state.base_matrix.coords and target in state.base_matrix.coords
             if orders:
                 result.append(dict(rider_id=route.rider_id, sequence=stop.sequence, entrance_id=target,
                                    eta=seconds_to_ist(stop.service_start_s), order_ids=orders,
-                                   from_loc=previous if valid else None))
+                                   incoming_from_loc=source, from_loc=source if valid else None))
             previous = target
     return result
+
+
+def simulation_start_s(plan: PlanResult, settings: ScenarioSettings) -> int:
+    departures = [route.departure_s for route in plan.routes if route.stops]
+    return max(settings.shift_start_s, min(departures) - 120) if departures else settings.shift_start_s
+
+
+def planning_manifest_read_only(state: SimulationState) -> bool:
+    """Planning outcomes are a separate ledger, not a live execution action."""
+    return bool(state.status != "idle" or state.disruption_count or state.incidents
+                or state.sim_time_s != simulation_start_s(state.baseline_plan, state.settings))
 
 
 def previous_plan_restore_block_reason(state: SimulationState) -> str | None:
@@ -227,12 +244,16 @@ def init_simulation_state(
 ) -> SimulationState:
     """Create a fresh deterministic simulation starting cleanly at the batch's earliest shift departure."""
     sid = sim_id or f"SIM_{uuid.uuid4().hex[:10].upper()}"
-    start_s = settings.shift_start_s
-    if active_plan.routes:
-        deps = [r.departure_s for r in active_plan.routes if r.stops]
-        if deps:
-            # Start 2 minutes before earliest rider departure so immediate start shows active dispatch motion cleanly
-            start_s = max(settings.shift_start_s, min(deps) - 120)
+    start_s = simulation_start_s(active_plan, settings)
+    # New simulations can start from an older saved original plan. Populate
+    # known original leg origins before any rolling-horizon changes occur.
+    active_plan = copy.deepcopy(active_plan)
+    for route in active_plan.routes:
+        previous = settings.depot_id
+        for idx, stop in enumerate(route.stops):
+            if stop.incoming_from_loc is None:
+                route.stops[idx] = replace(stop, incoming_from_loc=previous)
+            previous = stop.entrance_id
 
     order_states: dict[str, LiveOrderState] = {}
     eta_lookup: dict[str, tuple[str, str, int, float]] = {}

@@ -8,6 +8,18 @@ export const categories = {
 };
 
 export type Category = keyof typeof categories;
+export type RoadSegment = { from_loc: string | null; entrance_id: string };
+export const roadSegmentKey = (edge: RoadSegment) => JSON.stringify([edge.from_loc, edge.entrance_id]);
+export function reportableRoadSegments(edges: RoadSegment[]) {
+  return [...new Map(edges.filter(e => e.from_loc).map(e => [roadSegmentKey(e), e])).values()];
+}
+export function findRoadSegment(edges: RoadSegment[], key: string) {
+  return reportableRoadSegments(edges).find(edge => roadSegmentKey(edge) === key);
+}
+export type SubmissionAttempt = { signature: string; key: string };
+export function incidentSubmissionAttempt(current: SubmissionAttempt | null, signature: string, makeKey: () => string = () => crypto.randomUUID()) {
+  return current?.signature === signature ? current : { signature, key: makeKey() };
+}
 export type Report = {
   batch_id: string;
   simulation_id: string;
@@ -31,6 +43,7 @@ export type Incident = Omit<Report, "idempotency_key"> & {
   proposal_id: string | null;
   affected: string[];
   exceptions: string[];
+  current_exceptions?: string[];
   history: { at: string; message: string }[];
 };
 

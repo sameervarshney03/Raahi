@@ -253,3 +253,29 @@ def test_regional_segment_and_switch(tmp_path, monkeypatch):
         assert client.get(INBOX).json() == []
         assert client.post(path + "/dismiss").status_code == 404
         assert client.post(INBOX, json=report).status_code == 409
+
+
+def test_planning_manifest_and_customer_portal_follow_simulation_boundary(demo):
+    client, sim, stop, report = demo
+    manifest = client.get(API + "/riders/assignments?plan=D").json()
+    original = next(r for r in manifest["riders"] if r["rider_id"] == "R2")
+    order = stop["order_ids"][0]
+    assert order in {oid for s in original["stops"] for oid in s["order_ids"]}
+    plan_outcome = {"batch_id": manifest["batch_id"], "snapshot_id": manifest["snapshot_id"],
+                    "order_id": order, "rider_id": "R2", "status": "delivered", "expected_attempts": 0}
+    token = next(t["token"] for t in client.get(API + "/customer/tokens").json()["tokens"] if t["order_id"] == order)
+    created = client.post(INBOX, json={**report, "category": "customer_unavailable", "order_id": order,
+                                      "new_start_ist": "16:00", "new_end_ist": "17:30"}).json()
+    assert client.get(API + "/sim/state").json()["planning_manifest_read_only"]
+    assert client.post(API + "/rider/outcomes", json=plan_outcome).status_code == 409
+    recovery = client.post(INBOX + "/" + created["incident_id"] + "/propose-recovery", json={"confirmed": True})
+    assert recovery.status_code == 200, recovery.text
+    pid = recovery.json()["simulation"]["pending_proposal"]["proposal_id"]
+    assert client.post(API + "/disruptions/proposal/" + pid + "/accept").status_code == 200
+    portal = client.get(API + "/customer/track/" + token).json()
+    assert portal["availability_confirmed"] is True
+    assert portal["availability_source"] == "dispatcher_verified"
+    assert "16:00" in portal["confirmed_window_ist"]
+    assert client.post(API + "/rider/outcomes", json=plan_outcome).status_code == 409
+    assert client.post(API + "/sim/control", json={"action": "reset"}).json()["planning_manifest_read_only"] is False
+    assert client.post(API + "/rider/outcomes", json=plan_outcome).status_code == 200

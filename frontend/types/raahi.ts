@@ -649,7 +649,8 @@ export interface SimTimelineEvent {
 }
 
 export interface SimulationStateResponse {
-  current_stops?: { rider_id: string; sequence: number; entrance_id: string; eta: string; order_ids: string[]; from_loc: string | null }[];
+  current_stops?: { rider_id: string; sequence: number; entrance_id: string; eta: string; order_ids: string[]; from_loc: string | null; incoming_from_loc?: string | null }[];
+  planning_manifest_read_only?: boolean;
   snapshot_revision?: string;
   disruption_count?: number;
   order_statuses?: Record<string, string>;
@@ -725,6 +726,7 @@ export interface CustomerPortalView {
   eta_window_ist: string;
   exact_eta_ist: string;
   availability_confirmed: boolean;
+  availability_source?: "original" | "customer_portal" | "dispatcher_verified" | "dispatcher_simulation" | null;
   landmark_note: string;
   security_desk_authorized: boolean;
   feasible_slots: Array<{

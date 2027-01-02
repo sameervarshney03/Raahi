@@ -173,7 +173,10 @@ export default function CustomerTrackPage({
                 {view.confirmed_window_ist ?? view.promised_window_ist}
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
-                {view.availability_confirmed ? "Confirmed by customer" : "Original promised window"}
+                {view.availability_source === "dispatcher_verified" ? "Verified by simulated dispatcher" :
+                  view.availability_source === "dispatcher_simulation" ? "Updated in simulation" :
+                  view.availability_source === "original" ? "Confirmed in original dataset" :
+                  view.availability_confirmed ? "Confirmed by customer" : "Original promised window"}
               </div>
             </div>
           </CardContent>
@@ -199,7 +202,8 @@ export default function CustomerTrackPage({
                   onClick={() => submitAction({ action: "confirm_availability" })}
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  {view.availability_confirmed ? "Availability Confirmed" : "Confirm Availability"}
+                  {view.availability_source === "dispatcher_verified" || view.availability_source === "dispatcher_simulation" ? "Confirm Availability Yourself" :
+                    view.availability_confirmed ? "Availability Confirmed" : "Confirm Availability"}
                 </Button>
               </div>
 

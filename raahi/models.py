@@ -230,6 +230,8 @@ class RouteStop:
     latest_start_s: int
     effective_window_end_s: int
     entry_time_saved_s: int
+    # Optional for older persisted snapshots. Virtual anchors are not closable road nodes.
+    incoming_from_loc: str | None = None
 
     @property
     def eta_slot(self) -> SlotName:

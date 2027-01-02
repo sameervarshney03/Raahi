@@ -78,6 +78,7 @@ class Incident(IncidentDetails):
     proposal_id: str | None = None
     affected: list[str]
     exceptions: list[str] = Field(default_factory=list)
+    current_exceptions: list[str] = Field(default_factory=list)
     history: list[History]
 
 

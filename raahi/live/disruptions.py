@@ -298,7 +298,13 @@ def _apply_disruption(
         affected = oid
         window = f"{seconds_to_ist(ns)}-{seconds_to_ist(ne)} local time"
         action = params.get("customer_action")
-        if action == "confirm_availability":
+        ost.availability_source = ("customer_portal" if action in ("confirm_availability", "request_slot")
+                                   else "dispatcher_verified" if action == "dispatcher_verified"
+                                   else "dispatcher_simulation")
+        if action == "dispatcher_verified":
+            title = f"Dispatcher Verified Simulated Window: {oid}"
+            summary = f"Dispatcher verified the simulated availability of {oid} for {window}."
+        elif action == "confirm_availability":
             title = f"Customer Availability Confirmed: {oid}"
             summary = f"Customer {oid} confirmed availability for {window}."
         elif action == "request_slot":

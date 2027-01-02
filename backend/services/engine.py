@@ -1127,8 +1127,8 @@ class RaahiService:
                 raise ValueError("Incident reporting is available only for simulated scenarios.")
             if report is None and action is None:
                 if incident_id:
-                    return incidents.public(incidents.find(state, incident_id))
-                return [incidents.public(item) for item in reversed(state.incidents.values())]
+                    return incidents.public(incidents.find(state, incident_id), state)
+                return [incidents.public(item, state) for item in reversed(state.incidents.values())]
             staged = copy.deepcopy(state)
             if report is not None:
                 if is_public_demo():

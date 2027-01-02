@@ -8,6 +8,7 @@ import {
   useRiderAssignments,
   useRiderOutcomes,
   useHealth,
+  useSimState,
 } from "@/hooks/useRaahi";
 import { api, ApiError } from "@/lib/api";
 import { RiderIncidents } from "@/components/RiderIncidents";
@@ -40,6 +41,9 @@ export default function RiderViewPage() {
   const { data: outcomes } = useRiderOutcomes();
   const { data: health } = useHealth();
   const realGpsBatch = Boolean(health?.gps_available && health?.dataset_kind === "custom");
+  const simulatedBatch = Boolean(health && health.dataset_kind !== "custom");
+  const { data: sim } = useSimState(true, simulatedBatch);
+  const planningReadOnly = simulatedBatch && (!sim || sim.planning_manifest_read_only !== false);
   const invalidate = useInvalidateAllRaahi();
 
   const riders = assignments?.riders ?? [];
@@ -51,7 +55,7 @@ export default function RiderViewPage() {
     status: "delivered" | "failed",
     expectedAttempts: number
   ) => {
-    if (busyOid || !assignments || assignments.stale_plans) return;
+    if (busyOid || !assignments || assignments.stale_plans || planningReadOnly) return;
     if (realGpsBatch) {
       setFeedback({ type: "err", text: "Use the authenticated real GPS rider view for this batch." });
       return;
@@ -132,6 +136,10 @@ export default function RiderViewPage() {
       </p>}
 
       {activeRider && health?.dataset_kind !== "custom" && <RiderIncidents riderId={activeRider.rider_id} reasons={FAILURE_REASONS} />}
+      {simulatedBatch && <div className="rounded-lg border bg-slate-50 p-3 text-sm">
+        <h2 className="font-semibold">Original Plan D manifest · separate planning ledger</h2>
+        <p>{planningReadOnly ? "Read-only during simulated execution. For updated routes and outcomes use the simulated current route and Live Operations. Reset the simulation to return to planning outcomes." : "Pre-dispatch planning outcomes only; not the live simulation ledger."}</p>
+      </div>}
       {activeRider && <section aria-label="Selected rider progress" className="rounded-xl bg-slate-900 p-4 text-white">
         <div className="flex items-center justify-between gap-2">
           <div><p className="text-xs text-slate-300">Rider {activeRider.rider_id}</p><h2 className="text-lg font-semibold">Delivery progress</h2></div>
@@ -173,7 +181,7 @@ export default function RiderViewPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <Card className="p-4 border-teal-300 bg-teal-50">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-teal-800">
-            Current stop
+            Planned current stop
           </div>
           {currentStop ? (
             <div className="mt-1">
@@ -192,7 +200,7 @@ export default function RiderViewPage() {
 
         <Card className="p-3">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Next stop ({Math.max(0, remainingStops.length - 1)} after current)
+            Planned next stop ({Math.max(0, remainingStops.length - 1)} after current)
           </div>
           {nextStop ? (
             <div className="mt-1">
@@ -213,7 +221,7 @@ export default function RiderViewPage() {
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold text-slate-900">Delivery stops</h2>
+        <h2 className="font-semibold text-slate-900">Original delivery stops</h2>
         <div className="flex gap-1 rounded-lg border bg-white p-1">
           <button type="button" aria-pressed={!showAllStops} onClick={() => setShowAllStops(false)} className="rounded px-3 py-2 text-sm aria-pressed:bg-teal-700 aria-pressed:text-white">Remaining ({remainingStops.length})</button>
           <button type="button" aria-pressed={showAllStops} onClick={() => setShowAllStops(true)} className="rounded px-3 py-2 text-sm aria-pressed:bg-teal-700 aria-pressed:text-white">All ({stops.length})</button>
@@ -296,7 +304,7 @@ export default function RiderViewPage() {
                         <Button
                           size="sm"
                           variant="primary"
-                          disabled={realGpsBatch || assignments?.stale_plans || busyOid !== null}
+                          disabled={realGpsBatch || planningReadOnly || assignments?.stale_plans || busyOid !== null}
                           onClick={() =>
                             handleRecord(parcel.order_id, activeRider.rider_id, "delivered", parcel.attempts.length)
                           }
@@ -327,7 +335,7 @@ export default function RiderViewPage() {
                           size="sm"
                           variant="danger"
                           className="min-h-11 text-sm w-full"
-                          disabled={realGpsBatch || assignments?.stale_plans || busyOid !== null || !selectedReason[parcel.order_id]}
+                          disabled={realGpsBatch || planningReadOnly || assignments?.stale_plans || busyOid !== null || !selectedReason[parcel.order_id]}
                           onClick={() =>
                             handleRecord(parcel.order_id, activeRider.rider_id, "failed", parcel.attempts.length)
                           }

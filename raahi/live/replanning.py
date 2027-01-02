@@ -353,6 +353,7 @@ def _replay_suffix_for_rider(
                 latest_start_s=v.latest_start_s,
                 effective_window_end_s=v.effective_window_end_s,
                 entry_time_saved_s=v.entry_time_saved_s,
+                incoming_from_loc=cur_loc,
             )
         )
         total_dist += leg_dist

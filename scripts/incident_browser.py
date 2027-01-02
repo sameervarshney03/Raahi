@@ -119,6 +119,20 @@ def verify_incidents(browser, base):
     submit.click()
     expect(rider.get_by_text("Remove email addresses and phone numbers", exact=False)).to_be_visible()
     note.fill("Vehicle stopped near gate 3")
+    # A dismissed incident may be intentionally filed again with identical data.
+    with rider.expect_response(lambda r: r.url.endswith("/api/v1/incidents") and r.request.method == "POST") as first:
+        submit.click()
+    assert first.value.ok
+    first_id = first.value.json()["incident_id"]
+    inbox.get_by_role("button", name="Dismiss").click(timeout=15000)
+    expect(inbox).to_contain_text("dismissed")
+    with rider.expect_response(lambda r: r.url.endswith("/api/v1/incidents") and r.request.method == "POST") as second:
+        submit.click()
+    assert second.value.ok and second.value.json()["incident_id"] != first_id
+    expect(live.get_by_text("1 unresolved · 1 new")).to_be_visible(timeout=15000)
+    reset()
+    category.select_option("vehicle_breakdown")
+    note.fill("Vehicle stopped near gate 3")
     calculate()
     live.get_by_role("button", name="Accept Revised Plan").click()
     expect(inbox).to_contain_text("recovery accepted", timeout=30000)
@@ -126,9 +140,16 @@ def verify_incidents(browser, base):
     expect(rider.get_by_text("Rider offline", exact=True)).to_be_visible(timeout=15000)
     live.reload()
     expect(inbox).to_contain_text("recovery accepted", timeout=20000)
-    expect(inbox).to_contain_text("Recovery required")
-    expect(live.get_by_text("1 unresolved · 0 new")).to_be_visible()
-    print("PASS: mobile form, validation, API error, breakdown, approval, route update and refresh", flush=True)
+    # A recovery can leave zero or more *incident-specific* exceptions.
+    # Other unrelated simulation exceptions must not determine the inbox count.
+    with live.expect_response(lambda r: r.url.endswith("/api/v1/incidents") and r.ok) as refreshed:
+        live.get_by_label("Filter incidents").select_option("All")
+    accepted = next(i for i in refreshed.value.json() if i["status"] == "recovery_accepted")
+    assert set(accepted["current_exceptions"]) <= set(accepted["affected"])
+    expect(live.get_by_text(f"{int(bool(accepted['current_exceptions']))} unresolved · 0 new")).to_be_visible()
+    expect(rider.get_by_text("Read-only during simulated execution", exact=False)).to_be_visible()
+    expect(rider.get_by_role("button", name="Mark Delivered", exact=True).first).to_be_disabled()
+    print("PASS: mobile form, validation, re-report, breakdown, approval, route update and refresh", flush=True)
     reset()
     category.select_option("customer_unavailable")
     order = rider.get_by_label("Assigned order")

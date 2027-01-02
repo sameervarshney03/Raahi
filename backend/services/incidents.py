@@ -17,8 +17,20 @@ def record(item, message):
     item["history"].append({"at": now(), "message": message})
 
 
-def public(item):
-    return Incident.model_validate({k: v for k, v in item.items() if not k.startswith("_")})
+def scoped_exceptions(state, item):
+    affected = set(item["affected"])
+    unresolved = unresolved_live_order_ids(state) & affected
+    unresolved.update(oid for oid in affected if oid in state.order_states and state.order_states[oid].status == "failed")
+    return sorted(unresolved)
+
+
+def public(item, state):
+    view = {k: v for k, v in item.items() if not k.startswith("_")}
+    # Older records may contain global exceptions; do not show unrelated parcels.
+    view["exceptions"] = sorted(set(item.get("exceptions", [])) & set(item["affected"]))
+    view["current_exceptions"] = (scoped_exceptions(state, item) if item["status"] in
+                                  ("recovery_accepted", "recovery_rejected") else [])
+    return Incident.model_validate(view)
 
 
 def find(state, incident_id):
@@ -58,7 +70,7 @@ def submit(state: SimulationState, report: Report):
         if item["_report"]["idempotency_key"] == report.idempotency_key:
             if item["_report"] != report.model_dump():
                 raise HTTPException(409, "This submission key was used for a different report.")
-            return public(item)
+            return public(item, state)
     if state.pending_proposal:
         raise HTTPException(409, "Finish the pending proposal first.")
     if len(state.incidents) >= 64:
@@ -86,7 +98,7 @@ def submit(state: SimulationState, report: Report):
     item.update(_report=report.model_dump(), _attempt=attempt)
     record(item, "Simulated rider reported issue")
     state.incidents[incident.incident_id] = item
-    return public(item)
+    return public(item, state)
 
 
 def act(state: SimulationState, incident_id: str, action: str, decision: Decision, recover):
@@ -130,7 +142,7 @@ def act(state: SimulationState, incident_id: str, action: str, decision: Decisio
         if report.category == "vehicle_breakdown":
             params["rider_id"] = report.rider_id
         if report.category == "customer_unavailable":
-            params["customer_action"] = "confirm_availability"
+            params["customer_action"] = "dispatcher_verified"
         event = "rider_breakdown" if report.category == "vehicle_breakdown" else report.category
         before = {oid: (s["rider_id"], s["eta"]) for s in current_stops(state) for oid in s["order_ids"]}
         proposal = recover(state, event, params)
@@ -148,7 +160,7 @@ def act(state: SimulationState, incident_id: str, action: str, decision: Decisio
         item = state.incidents[incident_id]
         item.update(status="proposal_pending", proposal_id=proposal["proposal_id"])
         record(item, "Proposal generated · " + proposal["proposal_id"])
-    return public(item)
+    return public(item, state)
 
 
 def finish(state, proposal_id, accepted):
@@ -157,9 +169,8 @@ def finish(state, proposal_id, accepted):
             continue
         item["status"] = "recovery_accepted" if accepted else "recovery_rejected"
         record(item, "Recovery accepted" if accepted else "Recovery rejected")
-        exceptions = unresolved_live_order_ids(state)
-        exceptions.update(oid for oid in item["affected"] if state.order_states[oid].status == "failed")
-        item["exceptions"] = sorted(exceptions)
+        exceptions = scoped_exceptions(state, item)
+        item["exceptions"] = exceptions
         if exceptions:
             item["priority"] = "critical"
             record(item, "Recovery still required · " + ", ".join(sorted(exceptions)))

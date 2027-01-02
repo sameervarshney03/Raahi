@@ -122,7 +122,9 @@ def build_customer_portal_view(
         ),
         "eta_window_ist": eta_window,
         "exact_eta_ist": f"{seconds_to_ist(eta_s)} local time" if eta_s is not None else "Pending dispatch",
-        "availability_confirmed": bool(rec.get("availability_confirmed", order.has_confirmation)),
+        "availability_confirmed": order.has_confirmation,
+        "availability_source": (ost.availability_source if ost and ost.availability_source else
+                                "original" if order.has_confirmation else None),
         "landmark_note": ost.landmark_note if ost and ost.landmark_note else rec.get("landmark_note", ""),
         "security_desk_authorized": (
             ost.security_desk_authorized if ost else bool(rec.get("security_desk_authorized", False))

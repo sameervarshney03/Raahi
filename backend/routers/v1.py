@@ -50,6 +50,7 @@ from raahi.costs import (
 )
 from raahi.inputs import dataframe_to_safe_csv_bytes, orders_to_csv_bytes, parse_orders_csv_text, template_csv_bytes
 from raahi.models import Order, PlanResult, ScenarioSettings, seconds_to_ist
+from raahi.live.models import planning_manifest_read_only
 from raahi.storage import IST
 from raahi.planning import build_review_queue
 from raahi.rider_inputs import validate_riders_csv_text
@@ -1068,6 +1069,12 @@ def record_rider_outcome(
         ctx = svc.get_active_context()
         if gps_available() and ctx["meta"].get("source_label") == "csv_upload":
             raise HTTPException(status_code=403, detail="Use authenticated rider outcome reporting for this batch.")
+        if ctx["meta"].get("source_label") != "csv_upload" and (
+            svc._active_sim is not None or svc.storage.get_active_sim_id()
+        ):
+            sim = svc.get_or_init_simulation()
+            if planning_manifest_read_only(sim):
+                raise HTTPException(409, "Original planning manifest is read-only during simulated execution. Use Live Operations or reset the simulation.")
         # Keep legacy API clients compatible, but validate the versioned UI submission.
         if req.batch_id is not None or req.snapshot_id is not None:
             if (req.batch_id != ctx["batch_id"] or req.snapshot_id != ctx["snapshot_id"]

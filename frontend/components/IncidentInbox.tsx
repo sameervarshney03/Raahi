@@ -11,7 +11,7 @@ import { Button, Card, CardHeader, CardTitle, CardContent } from "@/components/u
 const filters = {
   All: () => true,
   New: (item: Incident) => item.status === "reported",
-  "Awaiting action": (item: Incident) => ["reported", "acknowledged", "proposal_pending"].includes(item.status) || item.exceptions.length > 0,
+  "Awaiting action": (item: Incident) => ["reported", "acknowledged", "proposal_pending"].includes(item.status) || (item.current_exceptions ?? []).length > 0,
   "Recovery accepted": (item: Incident) => item.status === "recovery_accepted",
   "Dismissed or rejected": (item: Incident) => ["dismissed", "recovery_rejected"].includes(item.status),
 };
@@ -79,7 +79,7 @@ export function IncidentInbox({ sim, apply, busy, begin, end }: Props) {
               <h3 className="font-semibold">{item.rider_id} · {categories[item.category]} · {item.order_id}</h3>
               <p>{item.priority.toUpperCase()} · {item.status.replaceAll("_", " ")} · {new Date(item.created_at).toLocaleTimeString()}</p>
               {item.proposal_id && <p>Proposal {item.proposal_id}</p>}
-              {item.exceptions.length > 0 && <p className="text-red-800">Recovery required · {item.exceptions.join(", ")}</p>}
+              {(item.current_exceptions ?? []).length > 0 && <p className="text-red-800">Recovery required now · {item.current_exceptions?.join(", ")}</p>}
               <details>
                 <summary className="cursor-pointer text-teal-800">View details</summary>
                 <p className="break-words">{item.incident_id} · {item.description}</p>
@@ -87,6 +87,7 @@ export function IncidentInbox({ sim, apply, busy, begin, end }: Props) {
                 {item.failure_reason && <p>{item.failure_reason}</p>}
                 {item.new_start_ist && <p>Window {item.new_start_ist}–{item.new_end_ist} local time</p>}
                 <p>Affected ({item.affected.length}) · {item.affected.join(", ")}</p>
+                {item.exceptions.length > 0 && <p>Exceptions at decision time · {item.exceptions.join(", ")}</p>}
                 <ol className="mt-2 space-y-1">
                   {item.history.map((entry, index) => <li key={index}>{new Date(entry.at).toLocaleTimeString()} · {entry.message}</li>)}
                 </ol>

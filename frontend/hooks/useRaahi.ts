@@ -153,7 +153,7 @@ export function useIncidents(simulationId?: string) {
   });
 }
 
-export function useSimState(pollWhenRunning = true) {
+export function useSimState(pollWhenRunning = true, enabled = true) {
   const { ready, batchId } = useApiContext();
   return useQuery({
     queryKey: ["simState", batchId],
@@ -163,7 +163,7 @@ export function useSimState(pollWhenRunning = true) {
       return snapshot;
     },
     retry: 1,
-    enabled: ready,
+    enabled: ready && enabled,
     structuralSharing: (oldData, newData) => newestSimulationSnapshot(
       oldData as SimulationStateResponse | undefined,
       newData as SimulationStateResponse

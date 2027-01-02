@@ -74,3 +74,19 @@ npm run build
 ```
 
 For a local rollback use `git switch --detach 42422ea` in a clean checkout and restart both services. If deployed later, roll both services back to the same commit. Use a fresh demo database for the previous version. No production deployment is needed for review.
+
+
+## Audit follow-up
+
+The original Plan D planning ledger is read-only once simulated execution has started or an incident has been reported. Reset the simulation to return to the planning workflow. The custom CSV and authenticated GPS outcome paths remain separate. The simulation does not silently write outcomes to the planning ledger.
+
+Road closure options use stable from/to identifiers. Route replay stores the actual incoming anchor. Temporary current-position and handover nodes are not supported as closure endpoints (they are not base road-graph locations), and old rolling snapshots without origin metadata do not invent a segment. Reset old simulations to refresh their route metadata. Dispatcher-verified availability appears in the customer portal as a simulated dispatcher action, not as customer confirmation. Incident history retains its decision-time exceptions; the live unresolved count is computed only for affected parcels still needing recovery. Identical network retries retain a submission key, while a new submission after success gets a fresh key.
+
+Fast isolated logic and frontend unit tests:
+
+```powershell
+python -m pytest -q tests/test_priority2_logic.py
+node --experimental-strip-types --test frontend/lib/simSnapshot.test.mjs frontend/lib/batchCache.test.mjs frontend/tests/researchAnalytics.test.mjs frontend/lib/incidents.test.mjs
+```
+
+Re-run the complete API and browser suites before merging. In particular verify a dismissed incident can be re-reported, the original manifest becomes read-only during execution, and its controls return after a simulation reset. Check the customer portal window and verification source after accepting a customer incident. The full integration suite requires a local environment with all dependencies and authorized network settings.

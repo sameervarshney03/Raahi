@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useIncidents, useSimState } from "@/hooks/useRaahi";
 import { api } from "@/lib/api";
-import { categories, type Category, type Report } from "@/lib/incidents";
+import { categories, findRoadSegment, incidentSubmissionAttempt, reportableRoadSegments, roadSegmentKey, type Category, type Report, type SubmissionAttempt } from "@/lib/incidents";
 import { Button } from "@/components/ui/primitives";
 
 const field = "block w-full rounded border border-slate-300 bg-white p-2 text-sm";
@@ -15,7 +15,7 @@ export function RiderIncidents({ riderId, reasons }: { riderId: string; reasons:
   const rider = sim?.riders.find(r => r.rider_id === riderId);
   if (!sim || !rider) return <p role="status">{isError ? "Simulation unavailable." : "Loading simulated route…"}</p>;
   const stops = (sim.current_stops ?? []).filter(s => s.rider_id === riderId);
-  const edges = stops.filter(s => s.from_loc);
+  const edges = reportableRoadSegments(stops);
   const eligible = rider.available && stops.length > 0;
   const latest = incidents?.find(i => i.rider_id === riderId);
   return (
@@ -23,7 +23,7 @@ export function RiderIncidents({ riderId, reasons }: { riderId: string; reasons:
       <h2 className="font-semibold">Simulated current route · {riderId}</h2>
       <RouteChanges key={sim.sim_id + riderId} orders={stops.flatMap(s => s.order_ids)} revision={sim.disruption_count} pending={!!sim.pending_proposal} />
       {latest && <p role="status">{categories[latest.category]} · {latest.status.replaceAll("_", " ")}
-        {latest.exceptions.length > 0 && " · Recovery still required"}</p>}
+        {(latest.current_exceptions ?? []).length > 0 && " · Recovery still required"}</p>}
       <p className="text-slate-600">{rider.available ? `Next: ${rider.next_destination} · ${rider.next_eta_ist} local time` : "Rider offline"}</p>
       <ol className="space-y-1 text-xs">
         {stops.map(s => <li key={s.sequence}>#{s.sequence} · {s.entrance_id} · {s.eta} · {s.order_ids.join(", ")}</li>)}
@@ -67,8 +67,9 @@ function ReportForm({ riderId, reasons, batch, simulation, orders, edges }: {
   const client = useQueryClient();
   const [category, setCategory] = useState<Category>("vehicle_breakdown");
   const [busy, setBusy] = useState(false);
+  const [selectedEdge, setSelectedEdge] = useState("");
   const [message, setMessage] = useState("");
-  const attempt = useRef<{ signature: string; key: string } | null>(null);
+  const attempt = useRef<SubmissionAttempt | null>(null);
   const needsOrder = category === "customer_unavailable" || category === "failed_delivery";
   return (
     <form className="mt-3 grid gap-3" onSubmit={async event => {
@@ -76,7 +77,11 @@ function ReportForm({ riderId, reasons, batch, simulation, orders, edges }: {
       if (busy) return;
       const form = new FormData(event.currentTarget);
       const data = Object.fromEntries([...form].filter(([, value]) => value !== ""));
-      const edge = edges[Number(form.get("edge"))];
+      const edge = findRoadSegment(edges, String(form.get("edge") ?? ""));
+      if (category === "road_closure" && !edge) {
+        setMessage("This route segment is no longer available. Select an active segment.");
+        return;
+      }
       delete data.edge;
       const payload = {
         ...data, category, rider_id: riderId, batch_id: batch, simulation_id: simulation,
@@ -84,12 +89,13 @@ function ReportForm({ riderId, reasons, batch, simulation, orders, edges }: {
         ...(category === "road_closure" && edge ? { from_loc: edge.from_loc!, to_loc: edge.entrance_id } : {}),
       };
       const signature = JSON.stringify(payload);
-      if (attempt.current?.signature !== signature) attempt.current = { signature, key: crypto.randomUUID() };
+      attempt.current = incidentSubmissionAttempt(attempt.current, signature);
       setBusy(true);
       setMessage("");
       try {
         const incident = await api.reportIncident({ ...payload, idempotency_key: attempt.current.key } satisfies Report);
-        setMessage(`Reported to dispatch · ${incident.incident_id}`);
+        attempt.current = null;
+        setMessage(`Reported to dispatch · ${incident.incident_id} · ${incident.status.replaceAll("_", " ")}`);
         void client.invalidateQueries({ queryKey: ["incidents"] });
       } catch (error) {
         setMessage(error instanceof Error ? error.message : "Unable to report issue.");
@@ -119,10 +125,12 @@ function ReportForm({ riderId, reasons, batch, simulation, orders, edges }: {
           </select>
         </label>}
         {category === "road_closure" && <label>Simulated road segment
-          <select name="edge" required className={field} defaultValue="">
+          <select name="edge" required className={field} value={findRoadSegment(edges, selectedEdge) ? selectedEdge : ""}
+            onChange={event => setSelectedEdge(event.target.value)}>
             <option value="">Select a segment</option>
-            {edges.map((edge, i) => <option key={i} value={i}>{edge.from_loc} → {edge.entrance_id}</option>)}
+            {edges.map(edge => <option key={roadSegmentKey(edge)} value={roadSegmentKey(edge)}>{edge.from_loc} → {edge.entrance_id}</option>)}
           </select>
+          <span className="text-xs text-slate-600">Only known road-graph segments are reportable; temporary rider and handover anchors are excluded.</span>
         </label>}
         {category === "customer_unavailable" && <>
           <p className="text-xs text-slate-600">Suggested local window, if known. Dispatch must verify availability before planning.</p>
